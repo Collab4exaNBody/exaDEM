@@ -34,9 +34,9 @@ under the License.
 #include <exaDEM/forcefield/contact_force_accessor.hpp>
 #include <exaDEM/forcefield/contact_parameters.hpp>
 #include <exaDEM/forcefield/multimat_parameters.hpp>
+#include <exaDEM/interface/broken_ghost_exchange.hpp>
 #include <exaDEM/interface/interface.hpp>
 #include <exaDEM/shapes.hpp>
-#include <numeric>
 #include <vector>
 
 namespace exaDEM {
@@ -382,6 +382,7 @@ struct Scratch {
 template <typename GridT, class = AssertGridHasFields<GridT>>
 class UpdateBrokenInterfacesGPU : public OperatorNode {
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
+  ADD_SLOT(GhostCommunicationScheme, ghost_comm_scheme, INPUT, REQUIRED);
   ADD_SLOT(GridT, grid, INPUT, REQUIRED);
   ADD_SLOT(CellVertexField, cvf, INPUT, REQUIRED, DocString{"Store vertex positions for every polyhedron"});
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
@@ -395,6 +396,8 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
            DocString{"If false, every broken interface requests a neighbor-list rebuild (previous behavior)."});
   ADD_SLOT(bool, broken_interface, INPUT_OUTPUT, REQUIRED,
            DocString{"In: an interface is broken. Out: a neighbor-list rebuild is required."});
+  ADD_SLOT(bool, check_ghost_balance, INPUT, false,
+           DocString{"Debug: global check that every broken OwnerGhost interface updated one PartnerGhost copy."});
   ADD_SLOT(broken_gpu::Scratch, scratch, PRIVATE, DocString{"Persistent device buffers"});
 
  public:
@@ -404,7 +407,8 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
         add_broken_interface_contacts. Must run after apply_interface_fracture_criterion.
 
         Broken interfaces are compacted on the device; only the counts and the bonds of the broken
-        OwnerGhost interfaces (48 bytes per bond) go through the host for the MPI exchange.
+        OwnerGhost interfaces (48 bytes per bond) go through the host, and are exchanged with the
+        ghost neighbors only (no global collective).
 
         YAML example:
 
@@ -466,20 +470,12 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     }
     ONIKA_CU_STREAM_SYNCHRONIZE(st);
 
-    // 3. MPI exchange (host staging)
-    int nprocs = 1;
-    MPI_Comm_size(*mpi, &nprocs);
-    std::vector<int> counts(nprocs), displs(nprocs);
-    int local_bytes = n_send * sizeof(BrokenGhostBond);
-    MPI_Allgather(&local_bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, *mpi);
-    std::exclusive_scan(counts.begin(), counts.end(), displs.begin(), 0);
-    const size_t n_recv = (displs.back() + counts.back()) / sizeof(BrokenGhostBond);
+    // 3. Neighbor exchange (host staging)
+    exchange_with_ghost_neighbors(*mpi, *ghost_comm_scheme, s.host_send_.data(), n_send, s.host_recv_);
+    const size_t n_recv = s.host_recv_.size();
     size_t q = 0;
     const size_t n_partner = interfaces.partner_ghost_data_.size();
     if (n_recv > 0) {
-      s.host_recv_.resize(n_recv);
-      MPI_Allgatherv(s.host_send_.data(), local_bytes, MPI_BYTE, s.host_recv_.data(), counts.data(), displs.data(),
-                     MPI_BYTE, *mpi);
       std::stable_sort(s.host_recv_.begin(), s.host_recv_.end(),
                        [](const BrokenGhostBond& a, const BrokenGhostBond& b) { return key_less(a, b.id_i, b.id_j); });
 
@@ -494,7 +490,9 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
       }
     }
 
-    check_broken_ghost_balance(*mpi, m, q, "update_broken_interfaces_gpu");
+    if (*check_ghost_balance) {
+      check_broken_ghost_balance(*mpi, m, q, "update_broken_interfaces_gpu");
+    }
 
     // 5. Contacts of the broken pairs (local first, then PartnerGhost)
     const size_t n_pairs = k + q;
