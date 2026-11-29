@@ -28,6 +28,8 @@ under the License.
 #include <onika/scg/operator_slot.h>
 
 #include <algorithm>
+#include <cub/cub.cuh>
+#include <thrust/iterator/counting_iterator.h>
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_gpu_pccp.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_utils.hpp>
@@ -129,42 +131,68 @@ struct PairHistoryRef {
   uint8_t from_ghost;
 };
 
-/** @brief Device compaction: out[k] = i for every i < n such that pred(i). Returns the count. */
-struct Compactor {
-  DeviceBuffer<uint32_t> flags_;
-  DeviceBuffer<uint32_t> scan_;
 
-  template <typename PredT>
-  size_t run(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st);
+
+struct Plus {
+  __device__ inline uint32_t operator()(uint32_t a, uint32_t b) const { return a + b; }
+  // CountInteractionsPPKernel only writes the PP counters.
+  __device__ inline InteractionTypePerCellCounter operator()(const InteractionTypePerCellCounter& a,
+                                                             const InteractionTypePerCellCounter& b) const {
+    InteractionTypePerCellCounter r = {};
+    for (int t = 0; t < InteractionTypeId::NTypesPP; t++) r[t] = a[t] + b[t];
+    return r;
+  }
 };
 
-template <typename PredT>
-__global__ void flag_kernel(size_t n, PredT pred, uint32_t* flags) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
-    flags[i] = pred(i) ? 1 : 0;
-  }
+template <typename T>
+__global__ void scan_total_kernel(const T* in, const T* scan, size_t n, T* total) {
+  *total = Plus{}(scan[n - 1], in[n - 1]);
 }
 
-__global__ void scatter_kernel(size_t n, const uint32_t* flags, const uint32_t* scan, uint32_t* out) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
-    if (flags[i]) out[scan[i]] = i;
-  }
-}
+/** @brief cub primitives with persistent temporary storage, one host sync each. */
+struct DeviceOps {
+  DeviceBuffer<char> tmp_;
+  DeviceBuffer<uint64_t> num_;
+  DeviceBuffer<InteractionTypePerCellCounter> total_;  // large enough for every scanned type
 
-template <typename PredT>
-size_t Compactor::run(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st) {
-  if (n == 0) return 0;
-  uint32_t* flags = flags_.reserve(n);
-  uint32_t* scan = scan_.reserve(n);
-  flag_kernel<<<nblocks(n), kThreads, 0, st>>>(n, pred, flags);
-  ONIKA_CU_CHECK_ERRORS(cudaGetLastError());  // exclusive_scan_device clears pending errors
-  exclusive_scan_device(flags, scan, n, st);
-  const size_t count = read_device(scan + n - 1, st) + read_device(flags + n - 1, st);
-  if (count > 0) {
-    scatter_kernel<<<nblocks(n), kThreads, 0, st>>>(n, flags, scan, out.reserve(count));
+  void* tmp(size_t bytes) { return tmp_.reserve(std::max<size_t>(bytes, 1)); }
+
+  /** @brief out[k] = i for every i < n such that pred(i). Returns the count. */
+  template <typename PredT>
+  size_t select(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st) {
+    if (n == 0) return 0;
+    thrust::counting_iterator<uint32_t> in(0);
+    size_t bytes = 0;
+    ONIKA_CU_CHECK_ERRORS(cub::DeviceSelect::If(nullptr, bytes, in, out.reserve(n), num_.reserve(1), n, pred, st));
+    ONIKA_CU_CHECK_ERRORS(cub::DeviceSelect::If(tmp(bytes), bytes, in, out.data(), num_.data(), n, pred, st));
+    return read_device(num_.data(), st);
   }
-  return count;
-}
+
+  /** @brief Selected indices first (in order), rejected ones at the rear in reverse order. Returns the count. */
+  template <typename PredT>
+  size_t partition(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st) {
+    if (n == 0) return 0;
+    thrust::counting_iterator<uint32_t> in(0);
+    size_t bytes = 0;
+    ONIKA_CU_CHECK_ERRORS(cub::DevicePartition::If(nullptr, bytes, in, out.reserve(n), num_.reserve(1), n, pred, st));
+    ONIKA_CU_CHECK_ERRORS(cub::DevicePartition::If(tmp(bytes), bytes, in, out.data(), num_.data(), n, pred, st));
+    return read_device(num_.data(), st);
+  }
+
+  /** @brief Exclusive prefix sum, returns the total. */
+  template <typename T>
+  T exclusive_sum(const T* in, T* out, size_t n, onikaStream_t st) {
+    static_assert(sizeof(T) <= sizeof(InteractionTypePerCellCounter));
+    if (n == 0) return T{};
+    ONIKA_CU_CHECK_ERRORS(cudaGetLastError());
+    size_t bytes = 0;
+    ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveScan(nullptr, bytes, in, out, Plus{}, T{}, n, st));
+    ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveScan(tmp(bytes), bytes, in, out, Plus{}, T{}, n, st));
+    T* total = reinterpret_cast<T*>(total_.reserve(1));
+    scan_total_kernel<<<1, 1, 0, st>>>(in, out, n, total);
+    return read_device(total, st);
+  }
+};
 
 struct IsBroken {
   const uint8_t* break_interface;
@@ -183,11 +211,6 @@ struct IsOwnerGhost {
 struct IsMatched {
   const int* first;
   __device__ inline bool operator()(size_t i) const { return first[i] >= 0; }
-};
-
-struct IsKept {
-  const uint8_t* break_interface;
-  __device__ inline bool operator()(size_t i) const { return break_interface[i] == 0; }
 };
 
 // Same rule as broken_interface_friction_updater.
@@ -295,27 +318,13 @@ __global__ void partner_pairs_kernel(size_t q, size_t shift, const uint32_t* mat
   }
 }
 
-__global__ void split_counts_kernel(size_t n, const InteractionTypePerCellCounter* counts, int* vv, int* ve, int* vf,
-                                    int* ee) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
-    vv[i] = counts[i][0];
-    ve[i] = counts[i][1];
-    vf[i] = counts[i][2];
-    ee[i] = counts[i][3];
-  }
-}
-
 struct TypeBase {
   int v[InteractionTypeId::NTypesPP];
 };
 
-__global__ void pack_prefix_kernel(size_t n, InteractionTypePerCellCounter* prefix, const int* vv, const int* ve,
-                                   const int* vf, const int* ee, TypeBase base) {
+__global__ void add_base_kernel(size_t n, InteractionTypePerCellCounter* prefix, TypeBase base) {
   for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
-    prefix[i][0] = vv[i] + base.v[0];
-    prefix[i][1] = ve[i] + base.v[1];
-    prefix[i][2] = vf[i] + base.v[2];
-    prefix[i][3] = ee[i] + base.v[3];
+    for (int t = 0; t < InteractionTypeId::NTypesPP; t++) prefix[i][t] += base.v[t];
   }
 }
 
@@ -351,13 +360,16 @@ __global__ void clear_friction_kernel(size_t k, const uint32_t* broken, const In
   }
 }
 
-__global__ void gather_interfaces_kernel(size_t n, const uint32_t* kept, const Interface* in, Interface* out) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) out[i] = in[kept[i]];
+// kept_rev: kept indices in reverse order (rear of the partition).
+__global__ void gather_kept_kernel(size_t n, const uint32_t* kept_rev, const Interface* in, Interface* out) {
+  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
+    out[i] = in[kept_rev[n - 1 - i]];
+  }
 }
 
 struct Scratch {
-  Compactor compactor_;
-  DeviceBuffer<uint32_t> broken_;     // broken local interfaces
+  DeviceOps ops_;
+  DeviceBuffer<uint32_t> part_;       // broken local interfaces, then the kept ones (reversed)
   DeviceBuffer<uint32_t> ghost_sel_;  // indices (in broken_) of the OwnerGhost ones
   DeviceBuffer<uint32_t> sizes_;
   DeviceBuffer<uint32_t> offsets_;
@@ -371,9 +383,6 @@ struct Scratch {
   DeviceBuffer<uint8_t> ghost_;
   DeviceBuffer<PairHistoryRef> hist_;
   DeviceBuffer<InteractionTypePerCellCounter> counts_, prefix_;
-  DeviceBuffer<int> type_counts_[InteractionTypeId::NTypesPP];
-  DeviceBuffer<int> type_prefix_[InteractionTypeId::NTypesPP];
-  DeviceBuffer<uint32_t> kept_;
   DeviceBuffer<Interface> interfaces_;
   std::vector<BrokenGhostBond> host_send_, host_recv_;
 };
@@ -441,10 +450,11 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     const Interface* itf = interfaces.data_.data();
 
     // 1. Compaction + friction update
-    const size_t k = s.compactor_.run(n_interfaces, IsBroken{interfaces.break_interface_.data()}, s.broken_, st);
+    const size_t k = s.ops_.partition(n_interfaces, IsBroken{interfaces.break_interface_.data()}, s.part_, st);
+    const uint32_t* broken = s.part_.data();
     if (k > 0) {
       const auto cp = multimat_cp->get_multimat_accessor();
-      friction_update_kernel<<<nblocks(k), kThreads, 0, st>>>(k, s.broken_.data(), itf, bonds, cells, cp, dn, fn, ft);
+      friction_update_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds, cells, cp, dn, fn, ft);
     }
 
     *broken_interface = !(*enable_broken_interface_contacts);
@@ -454,21 +464,18 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     }
 
     // 2. Pack the bonds of the broken OwnerGhost interfaces
-    const size_t m = s.compactor_.run(k, IsOwnerGhost{s.broken_.data(), itf, bonds.ghost}, s.ghost_sel_, st);
+    const size_t m = s.ops_.select(k, IsOwnerGhost{broken, itf, bonds.ghost}, s.ghost_sel_, st);
     size_t n_send = 0;
     if (m > 0) {
-      ghost_sizes_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), s.broken_.data(), itf,
-                                                          s.sizes_.reserve(m));
-      ONIKA_CU_CHECK_ERRORS(cudaGetLastError());
-      exclusive_scan_device(s.sizes_.data(), s.offsets_.reserve(m), m, st);
-      n_send = read_device(s.offsets_.data() + m - 1, st) + read_device(s.sizes_.data() + m - 1, st);
-      pack_ghost_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), s.broken_.data(), itf,
+      ghost_sizes_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf, s.sizes_.reserve(m));
+      n_send = s.ops_.exclusive_sum(s.sizes_.data(), s.offsets_.reserve(m), m, st);
+      pack_ghost_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf,
                                                          s.offsets_.data(), bonds, s.send_.reserve(n_send));
       s.host_send_.resize(n_send);
       ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(s.host_send_.data(), s.send_.data(), n_send * sizeof(BrokenGhostBond),
                                             cudaMemcpyDeviceToHost, st));
+      ONIKA_CU_STREAM_SYNCHRONIZE(st);
     }
-    ONIKA_CU_STREAM_SYNCHRONIZE(st);
 
     // 3. Neighbor exchange (host staging)
     exchange_with_ghost_neighbors(*mpi, *ghost_comm_scheme, s.host_send_.data(), n_send, s.host_recv_);
@@ -486,7 +493,7 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
         match_partner_kernel<<<nblocks(n_partner), kThreads, 0, st>>>(
             n_partner, interfaces.partner_ghost_data_.data(), bonds, s.recv_.data(), n_recv,
             s.first_.reserve(n_partner), s.count_.reserve(n_partner));
-        q = s.compactor_.run(n_partner, IsMatched{s.first_.data()}, s.matched_, st);
+        q = s.ops_.select(n_partner, IsMatched{s.first_.data()}, s.matched_, st);
       }
     }
 
@@ -501,7 +508,7 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
       PairArrays pairs = {s.cell_i_.reserve(n_pairs), s.cell_j_.reserve(n_pairs), s.p_i_.reserve(n_pairs),
                           s.p_j_.reserve(n_pairs),    s.ghost_.reserve(n_pairs),  s.hist_.reserve(n_pairs)};
       if (k > 0) {
-        local_pairs_kernel<<<nblocks(k), kThreads, 0, st>>>(k, s.broken_.data(), itf, bonds, pairs);
+        local_pairs_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds, pairs);
       }
       if (q > 0) {
         partner_pairs_kernel<<<nblocks(q), kThreads, 0, st>>>(q, k, s.matched_.data(),
@@ -516,43 +523,33 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
           <<<n_pairs, block, 0, st>>>(cells, vertex_fields, shps, *rcut_inc, pairs.cell_i, pairs.cell_j, pairs.p_i,
                                       pairs.p_j, s.counts_.reserve(n_pairs), n_pairs);
 
-      int* tc[InteractionTypeId::NTypesPP];
-      int* tp[InteractionTypeId::NTypesPP];
-      for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
-        tc[t] = s.type_counts_[t].reserve(n_pairs);
-        tp[t] = s.type_prefix_[t].reserve(n_pairs);
-      }
-      split_counts_kernel<<<nblocks(n_pairs), kThreads, 0, st>>>(n_pairs, s.counts_.data(), tc[0], tc[1], tc[2], tc[3]);
-      ONIKA_CU_CHECK_ERRORS(cudaGetLastError());
+      InteractionTypePerCellCounter* prefix = s.prefix_.reserve(n_pairs);
+      const InteractionTypePerCellCounter totals = s.ops_.exclusive_sum(s.counts_.data(), prefix, n_pairs, st);
       TypeBase base;
       InteractionParticleAccessor accessor;
       for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
-        exclusive_scan_device(tc[t], tp[t], n_pairs, st);
-        const size_t total = read_device(tp[t] + n_pairs - 1, st) + read_device(tc[t] + n_pairs - 1, st);
         const int typeID = InteractionTypeId::FirstIdParticle + t;
-        base.v[t] = ic->extend_pp_tail(typeID, total);
-        n_contacts += total;
+        base.v[t] = ic->extend_pp_tail(typeID, totals[t]);
+        n_contacts += totals[t];
       }
       for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
         accessor[InteractionTypeId::FirstIdParticle + t] =
             ic->get_data<InteractionType::ParticleParticle>(InteractionTypeId::FirstIdParticle + t).view();
       }
-      pack_prefix_kernel<<<nblocks(n_pairs), kThreads, 0, st>>>(n_pairs, s.prefix_.reserve(n_pairs), tp[0], tp[1],
-                                                                tp[2], tp[3], base);
+      add_base_kernel<<<nblocks(n_pairs), kThreads, 0, st>>>(n_pairs, prefix, base);
       BrokenPairHistory history = {pairs.hist, bonds, s.recv_.data()};
       FillInteractionsPPKernel<kBlockX, kBlockY>
           <<<n_pairs, block, 0, st>>>(cells, vertex_fields, shps, *rcut_inc, pairs.cell_i, pairs.cell_j, pairs.p_i,
-                                      pairs.p_j, pairs.ghost, s.prefix_.data(), accessor, n_pairs, history);
+                                      pairs.p_j, pairs.ghost, prefix, accessor, n_pairs, history);
     }
 
     // 6. The friction now lives in the tail; drop the broken local interfaces.
     if (k > 0) {
-      clear_friction_kernel<<<nblocks(k), kThreads, 0, st>>>(k, s.broken_.data(), itf, bonds.friction);
-      const size_t n_kept = s.compactor_.run(n_interfaces, IsKept{interfaces.break_interface_.data()}, s.kept_, st);
-      assert(n_kept == n_interfaces - k);
+      clear_friction_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds.friction);
+      const size_t n_kept = n_interfaces - k;
       if (n_kept > 0) {
-        gather_interfaces_kernel<<<nblocks(n_kept), kThreads, 0, st>>>(n_kept, s.kept_.data(), itf,
-                                                                       s.interfaces_.reserve(n_kept));
+        gather_kept_kernel<<<nblocks(n_kept), kThreads, 0, st>>>(n_kept, broken + k, itf,
+                                                                 s.interfaces_.reserve(n_kept));
         ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(interfaces.data_.data(), s.interfaces_.data(), n_kept * sizeof(Interface),
                                               cudaMemcpyDeviceToDevice, st));
       }
