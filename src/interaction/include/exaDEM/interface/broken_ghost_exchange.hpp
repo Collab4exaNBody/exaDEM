@@ -30,8 +30,8 @@ namespace exaDEM {
  * ghost neighborhood, even with an empty `send`.
  */
 template <typename T>
-inline void exchange_with_ghost_neighbors(MPI_Comm comm, const exanb::GhostCommunicationScheme& scheme,
-                                          const T* send, size_t n_send, std::vector<T>& recv) {
+inline void exchange_with_ghost_neighbors(MPI_Comm comm, const exanb::GhostCommunicationScheme& scheme, const T* send,
+                                          size_t n_send, std::vector<T>& recv) {
   constexpr int kTag = 0x4B1D;
   int rank = 0;
   MPI_Comm_rank(comm, &rank);

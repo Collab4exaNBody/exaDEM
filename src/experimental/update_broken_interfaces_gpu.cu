@@ -131,8 +131,6 @@ struct PairHistoryRef {
   uint8_t from_ghost;
 };
 
-
-
 struct Plus {
   __device__ inline uint32_t operator()(uint32_t a, uint32_t b) const { return a + b; }
   // CountInteractionsPPKernel only writes the PP counters.
@@ -469,8 +467,8 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     if (m > 0) {
       ghost_sizes_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf, s.sizes_.reserve(m));
       n_send = s.ops_.exclusive_sum(s.sizes_.data(), s.offsets_.reserve(m), m, st);
-      pack_ghost_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf,
-                                                         s.offsets_.data(), bonds, s.send_.reserve(n_send));
+      pack_ghost_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf, s.offsets_.data(), bonds,
+                                                         s.send_.reserve(n_send));
       s.host_send_.resize(n_send);
       ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(s.host_send_.data(), s.send_.data(), n_send * sizeof(BrokenGhostBond),
                                             cudaMemcpyDeviceToHost, st));
