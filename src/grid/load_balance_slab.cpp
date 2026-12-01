@@ -123,9 +123,18 @@ struct LoadBalanceSlab : public OperatorNode {
 
     GridBlock out = {IJK{0, 0, 0}, dom_dims};
 
-    if (a == 0) { out.start.i = cuts[rank]; out.end.i = cuts[rank + 1]; }
-    if (a == 1) { out.start.j = cuts[rank]; out.end.j = cuts[rank + 1]; }
-    if (a == 2) { out.start.k = cuts[rank]; out.end.k = cuts[rank + 1]; }
+    if (a == 0) {
+      out.start.i = cuts[rank];
+      out.end.i = cuts[rank + 1];
+    }
+    if (a == 1) {
+      out.start.j = cuts[rank];
+      out.end.j = cuts[rank + 1];
+    }
+    if (a == 2) {
+      out.start.k = cuts[rank];
+      out.end.k = cuts[rank + 1];
+    }
 
     if (is_empty(out)) fatal_error() << "load_balance_slab: empty block " << out << std::endl;
     *lb_block = out;
@@ -146,7 +155,8 @@ struct LoadBalanceSlab : public OperatorNode {
       lout << "load_balance_slab: axis " << *slab_axis << ", " << n << " layers on " << np
            << " ranks, estimated imbalance " << *lb_inbalance << std::endl;
       for (int p = 0; p < np; p++) {
-        if (rank == p) std::cout << onika::format_string("P%05d : ", p) << out << " : shape = " << dimension(out) << std::endl;
+        if (rank == p)
+          std::cout << onika::format_string("P%05d : ", p) << out << " : shape = " << dimension(out) << std::endl;
         MPI_Barrier(comm);
       }
     }
