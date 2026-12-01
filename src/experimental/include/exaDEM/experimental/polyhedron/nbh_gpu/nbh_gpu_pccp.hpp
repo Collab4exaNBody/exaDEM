@@ -118,6 +118,7 @@ __global__ __launch_bounds__(64, 8) void CountParticlePairsKernel(CellsT cells, 
   auto& cB = cells[cell_b];
   size_t nA = cA.size();
   size_t nB = cB.size();
+  const bool check_ignore = IGNORE_PAIR && ignore_pairs.has_pairs_to_ignore(cell_a);
 
   int count = 0;
 
@@ -128,12 +129,12 @@ __global__ __launch_bounds__(64, 8) void CountParticlePairsKernel(CellsT cells, 
     AABB aabb_a = {body_a.r_ - body_a.radius_ - rcut_inc, body_a.r_ + body_a.radius_ + rcut_inc};
 
     for (size_t pb = threadIdx.x; pb < nB; pb += blockDim.x) {
+      const uint64_t id_b = cB[field::id][pb];
+      if (body_a.id_ >= id_b) continue;
       if constexpr (IGNORE_PAIR) {  // Skip pairs that are flagged to be ignored
-        if (ignore_pairs(cell_a, body_a.id_, cB[field::id][pb])) continue;
+        if (check_ignore && ignore_pairs(cell_a, body_a.id_, id_b)) continue;
       }
       auto body_b = load(cB, pb);
-
-      if (body_a.id_ >= body_b.id_) continue;
 
       if (!exanb::is_inside_threshold(aabb_a, body_b.r_, body_b.radius_)) continue;
 
@@ -183,6 +184,7 @@ __global__ __launch_bounds__(64, 8) void FillParticlePairsKernel(
   auto& cB = cells[cell_b];
   size_t nA = cA.size();
   size_t nB = cB.size();
+  const bool check_ignore = IGNORE_PAIR && ignore_pairs.has_pairs_to_ignore(cell_a);
 
   int count = 0;
 
@@ -193,12 +195,12 @@ __global__ __launch_bounds__(64, 8) void FillParticlePairsKernel(
     AABB aabb_a = {body_a.r_ - body_a.radius_ - rcut_inc, body_a.r_ + body_a.radius_ + rcut_inc};
 
     for (size_t pb = threadIdx.x; pb < nB; pb += blockDim.x) {
+      const uint64_t id_b = cB[field::id][pb];
+      if (body_a.id_ >= id_b) continue;
       if constexpr (IGNORE_PAIR) {  // Skip pairs that are flagged to be ignored
-        if (ignore_pairs(cell_a, body_a.id_, cB[field::id][pb])) continue;
+        if (check_ignore && ignore_pairs(cell_a, body_a.id_, id_b)) continue;
       }
       auto body_b = load(cB, pb);
-      // if (body_a.id_ >= body_b.id_ && ghost_flag == 0) continue;
-      if (body_a.id_ >= body_b.id_) continue;
       if (!exanb::is_inside_threshold(aabb_a, body_b.r_, body_b.radius_)) continue;
       Vec3d r = body_b.r_ - body_a.r_;
       double rmax = body_a.radius_ + body_b.radius_ + rcut_inc;
@@ -224,12 +226,12 @@ __global__ __launch_bounds__(64, 8) void FillParticlePairsKernel(
     AABB aabb_a = {body_a.r_ - body_a.radius_ - rcut_inc, body_a.r_ + body_a.radius_ + rcut_inc};
 
     for (size_t pb = threadIdx.x; pb < nB; pb += blockDim.x) {
+      const uint64_t id_b = cB[field::id][pb];
+      if (body_a.id_ >= id_b) continue;
       if constexpr (IGNORE_PAIR) {  // Skip pairs that are flagged to be ignored
-        if (ignore_pairs(cell_a, body_a.id_, cB[field::id][pb])) continue;
+        if (check_ignore && ignore_pairs(cell_a, body_a.id_, id_b)) continue;
       }
       auto body_b = load(cB, pb);
-      // if (body_a.id_ >= body_b.id_ && ghost_flag == 0) continue;
-      if (body_a.id_ >= body_b.id_) continue;
       if (!exanb::is_inside_threshold(aabb_a, body_b.r_, body_b.radius_)) continue;
       Vec3d r = body_b.r_ - body_a.r_;
       double rmax = body_a.radius_ + body_b.radius_ + rcut_inc;
