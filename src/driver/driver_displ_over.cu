@@ -134,6 +134,12 @@ struct DriverDisplOver {
 
 #ifdef ONIKA_CUDA_VERSION
     size_t size = a.shp_.get_number_of_vertices();
+
+    // translation and no rotation
+    if (a.fields_.quat_ == b.fields_.quat_) {
+      return (dot(a.fields_.center_, b.fields_.center_) >= r2_);
+    }
+
     const Vec3d* __restrict__ ptr_shp_vertices = vector_data(a.shp_.vertices_);
     RShapeDriverDisplacementFunctor SVDFunc = {
         r2_, ptr_shp_vertices, a.fields_.center_, a.fields_.quat_, b.fields_.center_, b.fields_.quat_};
@@ -233,7 +239,7 @@ class DriverDisplacementOver : public OperatorNode {
       local_drivers_displ += drvs.apply(i, func);
     }
 
-    MPI_Allreduce(&local_drivers_displ, &(global_drivers_displ), 1, MPI_INT, MPI_SUM, comm);
+    // MPI_Allreduce(&local_drivers_displ, &(global_drivers_displ), 1, MPI_INT, MPI_SUM, comm);
     *result = (global_drivers_displ > 0);
   }
 };
