@@ -150,10 +150,14 @@ struct InteractionManager {
    * [return] True if the interaction should be skipped, false otherwise.
    */
   bool skip_ignored_interactions(size_t p, exaDEM::PlaceholderInteraction& I) {
-    auto& partner = I.pair_.partner();
-    auto& ignore_ids = ignore_[p];
-    for (size_t j = 0; j < ignore_ids.size(); j++) {
-      if (partner.id_ == ignore_ids[j]) {
+    return skip_ignored_pair(p, I.pair_.partner().id_);
+  }
+
+  /** @brief Check if all interactions between particle p and partner_id are ignored. */
+  bool skip_ignored_pair(size_t p, uint64_t partner_id) const {
+    assert(p < ignore_.size());
+    for (auto id : ignore_[p]) {
+      if (id == partner_id) {
         return true;
       }
     }

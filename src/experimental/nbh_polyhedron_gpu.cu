@@ -377,11 +377,19 @@ class UpdateClassifierPolyhedronGPUPCCP : public OperatorNode {
     ONIKA_CU_PROF_RANGE_PUSH("nbh_gpu::build_particle_pairs");
     dim3 pp_block(kParticlePairBlockX, kParticlePairBlockY, 1);
 
-    CountParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, true>
-        <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
-            grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
-            cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
-            particle_pair_counts.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+    if (*enable_persistent_interactions) {
+      CountParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, true>
+          <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
+              grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
+              cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
+              particle_pair_counts.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+    } else {
+      CountParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, false>
+          <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
+              grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
+              cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
+              particle_pair_counts.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+    }
     ONIKA_CU_STREAM_SYNCHRONIZE(particle_stream);
 
     exclusive_scan_device(particle_pair_counts.data(), particle_pair_offsets.data(), neighbor_cell_pair_count,
@@ -406,13 +414,25 @@ class UpdateClassifierPolyhedronGPUPCCP : public OperatorNode {
 
     ONIKA_CU_PROF_RANGE_PUSH("nbh_gpu::fill_particle_pairs");
     if (total_pp > 0) {
-      FillParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, true>
-          <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
-              grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
-              cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
-              particle_pair_offsets.data(), particle_pair_storage.cell_i_.data(), particle_pair_storage.cell_j_.data(),
-              particle_pair_storage.p_i_.data(), particle_pair_storage.p_j_.data(), particle_pair_storage.ghost_.data(),
-              particle_pair_storage.cell_pair_idx_.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+      if (*enable_persistent_interactions) {
+        FillParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, true>
+            <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
+                grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
+                cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
+                particle_pair_offsets.data(), particle_pair_storage.cell_i_.data(),
+                particle_pair_storage.cell_j_.data(), particle_pair_storage.p_i_.data(),
+                particle_pair_storage.p_j_.data(), particle_pair_storage.ghost_.data(),
+                particle_pair_storage.cell_pair_idx_.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+      } else {
+        FillParticlePairsKernel<kParticlePairBlockX, kParticlePairBlockY, false>
+            <<<neighbor_cell_pair_count, pp_block, 0, particle_stream>>>(
+                grid_cells, cell_pair_accessor.owner_cell_.data(), cell_pair_accessor.partner_cell_.data(),
+                cell_pair_accessor.ghost_.data(), *rcut_inc, shapes_data.data(), vertex_field_data,
+                particle_pair_offsets.data(), particle_pair_storage.cell_i_.data(),
+                particle_pair_storage.cell_j_.data(), particle_pair_storage.p_i_.data(),
+                particle_pair_storage.p_j_.data(), particle_pair_storage.ghost_.data(),
+                particle_pair_storage.cell_pair_idx_.data(), neighbor_cell_pair_count, ignore_pairs_gpu.view());
+      }
       ONIKA_CU_STREAM_SYNCHRONIZE(particle_stream);
     }
     ONIKA_CU_PROF_RANGE_POP();
@@ -591,7 +611,10 @@ class UpdateClassifierPolyhedronGPUPCCP : public OperatorNode {
         cell_indices, cell_interaction_info, cell_storage, interaction_classifier_accessor, *ges,
         get_first_id<InteractionType::ParticleDriver>(), get_last_id<InteractionType::ParticleDriver>());
 
-    // Not required for InnerBond interactions, since they are persistent and already accounted for in the classifier.
+    // InnerBond too: update_interaction_ghost needs them to build the PartnerGhost copies.
+    transfer_classifier_grid<do_ghost_only, do_active_interaction_only, true>(
+        cell_indices, cell_interaction_info, cell_storage, interaction_classifier_accessor, *ges,
+        get_first_id<InteractionType::InnerBond>(), get_last_id<InteractionType::InnerBond>());
 
     ONIKA_CU_PROF_RANGE_POP();
 #endif

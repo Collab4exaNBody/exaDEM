@@ -16,16 +16,21 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 */
+
+// Onika
+#include <onika/scg/operator.h>
+#include <onika/scg/operator_factory.h>
+#include <onika/scg/operator_slot.h>
+
+// ExaNBody
 #include <exanb/core/domain.h>
 #include <exanb/core/grid.h>
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exanb/core/parallel_grid_algorithm.h>
 #include <exanb/particle_neighbors/chunk_neighbors.h>
 #include <exanb/particle_neighbors/chunk_neighbors_apply.h>
-#include <onika/scg/operator.h>
-#include <onika/scg/operator_factory.h>
-#include <onika/scg/operator_slot.h>
 
+// ExaDEM
 #include <cassert>
 #include <exaDEM/interaction/grid_cell_interaction.hpp>
 #include <exaDEM/interaction/interaction.hpp>
@@ -225,7 +230,7 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
 
         apply_cell_particle_neighbors(*grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
                                       [&g, &vertex_fields, &cells, cell_a, &item, &shps, rVerlet, id_a, h_a, rx_a, ry_a,
-                                       rz_a, t_a, orient_a, &vertex_cell_a, &add_contact, xform,
+                                       rz_a, t_a, orient_a, &vertex_cell_a, &add_contact, &manager, xform,
                                        is_xform](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
                                         // default value of the interaction studied (A or i -> B or j)
                                         const uint64_t id_nbh = cells[cell_b][field::id][p_b];
@@ -237,6 +242,13 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
                                         if (id_a[p_a] >= id_nbh) {
                                           return;
                                         }
+
+                                        // skip ignored interactions, example if particles are sticked together and the
+                                        // interaction is already processed in the other direction.
+                                        if (manager.skip_ignored_pair(p_a, id_nbh)) {
+                                          return;
+                                        }
+
                                         if (g.is_ghost_cell(cell_b)) {
                                           item.pair_.ghost_ = InteractionPair::OwnerGhost;
                                         }

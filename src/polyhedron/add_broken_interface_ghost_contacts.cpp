@@ -27,12 +27,12 @@ under the License.
 
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/interaction/inner_bond_interaction.hpp>
+#include <exaDEM/interface/broken_ghost_exchange.hpp>
 #include <exaDEM/interface/interface.hpp>
 #include <exaDEM/polyhedron/broken_interface_contacts.hpp>
 #include <exaDEM/polyhedron/vertices.hpp>
 #include <exaDEM/shapes.hpp>
 #include <map>
-#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -51,6 +51,7 @@ struct BrokenGhostBond {
 template <typename GridT, class = AssertGridHasFields<GridT>>
 class AddBrokenInterfaceGhostContacts : public OperatorNode {
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
+  ADD_SLOT(GhostCommunicationScheme, ghost_comm_scheme, INPUT, REQUIRED);
   ADD_SLOT(GridT, grid, INPUT, REQUIRED);
   ADD_SLOT(CellVertexField, cvf, INPUT, REQUIRED, DocString{"Store vertex positions for every polyhedron"});
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
@@ -62,13 +63,15 @@ class AddBrokenInterfaceGhostContacts : public OperatorNode {
   ADD_SLOT(bool, enable_broken_interface_contacts, INPUT, true,
            DocString{"If false, every broken interface requests a neighbor-list rebuild (previous behavior)."});
   ADD_SLOT(bool, broken_interface, INPUT, REQUIRED, DocString{"An interface is broken at this time step."});
+  ADD_SLOT(bool, check_ghost_balance, INPUT, false,
+           DocString{"Debug: global check that every broken OwnerGhost interface updated one PartnerGhost copy."});
 
  public:
   inline std::string documentation() const final {
     return R"EOF(
         This operator updates the PartnerGhost copies of the interfaces broken at this time step (interfaces
         between a particle and a ghost, across MPI or periodic boundaries), without rebuilding the neighbor lists:
-        the broken bonds are sent to every process, their PartnerGhost copies are marked as broken and the
+        the broken bonds are sent to the ghost neighbors, their PartnerGhost copies are marked as broken and the
         PartnerGhost contacts (VV, VE, VF, EE) are appended to the classifier, with the friction of the owner.
         It must run after broken_interface_friction_updater and before add_broken_interface_contacts.
 
@@ -90,6 +93,7 @@ class AddBrokenInterfaceGhostContacts : public OperatorNode {
 
     // Broken bonds of the local interfaces whose partner is a ghost.
     std::vector<BrokenGhostBond> local;
+    size_t n_owner_ghost = 0;
     for (size_t i = 0; i < interfaces.size(); i++) {
       if (!interfaces.break_interface_[i]) {
         continue;
@@ -98,6 +102,7 @@ class AddBrokenInterfaceGhostContacts : public OperatorNode {
       if (data_view[attr::ghost][offset] != InteractionPair::OwnerGhost) {
         continue;
       }
+      n_owner_ghost++;
       for (size_t j = offset; j < offset + size; j++) {
         const InnerBondInteraction bond = data_view(j);
         local.push_back(
@@ -105,20 +110,15 @@ class AddBrokenInterfaceGhostContacts : public OperatorNode {
       }
     }
 
-    // Share them with every process (only a few bonds, only when an interface breaks).
-    int rank = 0, nprocs = 1;
-    MPI_Comm_rank(*mpi, &rank);
-    MPI_Comm_size(*mpi, &nprocs);
-    std::vector<int> counts(nprocs), displs(nprocs);
-    int local_bytes = local.size() * sizeof(BrokenGhostBond);
-    MPI_Allgather(&local_bytes, 1, MPI_INT, counts.data(), 1, MPI_INT, *mpi);
-    std::exclusive_scan(counts.begin(), counts.end(), displs.begin(), 0);
-    const int total_bytes = displs.back() + counts.back();
-    if (total_bytes == 0) {
+    // Share them with the ghost neighbors (only a few bonds, only when an interface breaks).
+    std::vector<BrokenGhostBond> all;
+    exchange_with_ghost_neighbors(*mpi, *ghost_comm_scheme, local.data(), local.size(), all);
+    if (all.empty()) {
+      if (*check_ghost_balance) {
+        check_broken_ghost_balance(*mpi, n_owner_ghost, 0, "add_broken_interface_ghost_contacts");
+      }
       return;
     }
-    std::vector<BrokenGhostBond> all(total_bytes / sizeof(BrokenGhostBond));
-    MPI_Allgatherv(local.data(), local_bytes, MPI_BYTE, all.data(), counts.data(), displs.data(), MPI_BYTE, *mpi);
 
     std::map<std::pair<uint64_t, uint64_t>, std::vector<const BrokenGhostBond*>> broken;
     for (const auto& b : all) {
@@ -162,6 +162,10 @@ class AddBrokenInterfaceGhostContacts : public OperatorNode {
       PolyhedronPairSide side_b =
           make_polyhedron_pair_side(cells, vertex_fields, shps, xform, is_xform, bond.pair_.partner());
       add_broken_pair_contacts(side_a, side_b, InteractionPair::PartnerGhost, *rcut_inc, history, new_contacts);
+    }
+
+    if (*check_ghost_balance) {
+      check_broken_ghost_balance(*mpi, n_owner_ghost, n_updated, "add_broken_interface_ghost_contacts");
     }
 
     size_t n_contacts = 0;

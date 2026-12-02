@@ -215,12 +215,15 @@ class UpdateGridCellInteractionWithOBBTree : public OperatorNode {
         apply_cell_particle_neighbors(
             *grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
             [&g, &vertex_fields, &cells, &info_particles, &intersections, cell_a, &item, &shps, rVerlet, id_a, rx_a,
-             ry_a, rz_a, t_a, h_a, orient_a, &vertex_cell_a, &add_contact, xform,
+             ry_a, rz_a, t_a, h_a, orient_a, &vertex_cell_a, &add_contact, &manager, xform,
              is_xform](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
               // default value of the interaction studied (A or i -> B or j)
               const uint64_t id_nbh = cells[cell_b][field::id][p_b];
               item.pair_.ghost_ = InteractionPair::NotGhost;
               if (id_a[p_a] >= id_nbh) {
+                return;
+              }
+              if (manager.skip_ignored_pair(p_a, id_nbh)) {
                 return;
               }
               if (g.is_ghost_cell(cell_b)) {
