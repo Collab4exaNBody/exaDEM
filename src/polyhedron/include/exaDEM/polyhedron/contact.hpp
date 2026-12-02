@@ -26,6 +26,7 @@ under the License.
 #include <tuple>
 #include <exanb/core/grid_fields.h>
 #include <exaDEM/atomic.h>
+#include <exaDEM/forcefield/xform_velocity.hpp>
 
 namespace exaDEM {
 namespace polyhedron {
@@ -73,9 +74,9 @@ struct ContactLawFunc {
    * @return Vec3d Velocity vector of the particle.
    */
   template <typename TMPLC>
-  ONIKA_HOST_DEVICE_FUNC inline const Vec3d get_v(TMPLC& cell, const int p) const {
-    const Vec3d res = {cell[field::vx][p], cell[field::vy][p], cell[field::vz][p]};
-    return res;
+  ONIKA_HOST_DEVICE_FUNC inline const Vec3d get_v(TMPLC& cell, const int p, const Vec3d& r) const {
+    // [fork] affine part of the velocity for a deforming periodic cell (DeformingCellXForm), identity otherwise
+    return transform_vel(xform, Vec3d{cell[field::vx][p], cell[field::vy][p], cell[field::vz][p]}, r);
   }
 
   /**
@@ -147,8 +148,8 @@ struct ContactLawFunc {
     }
 
     if (contact) {
-      const Vec3d vi = get_v(cell_i, pi.p_);
-      const Vec3d vj = get_v(cell_j, pj.p_);
+      const Vec3d vi = get_v(cell_i, pi.p_, ri);
+      const Vec3d vj = get_v(cell_j, pj.p_, rj);
       const auto& m_i = cell_i[field::mass][pi.p_];
       const auto& m_j = cell_j[field::mass][pj.p_];
       double rad_i = shp_i.minkowski(h_i);
