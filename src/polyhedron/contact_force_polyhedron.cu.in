@@ -54,7 +54,9 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
   ADD_SLOT(MultiMatParamsT<ContactParams>, multimat_cp, INPUT, OPTIONAL,
            DocString{"List of contact parameters for simulations with multiple materials"});
   ADD_SLOT(double, dt, INPUT, REQUIRED);
-  ADD_SLOT(Vec3d, cell_vh, INPUT, OPTIONAL, DocString{"[fork] Periodic cell velocity (barostat or xform_cell_vh)."});
+  // previous diagonal of the domain xform, to get the velocity of a deforming periodic cell (affine velocity).
+  // PRIVATE on purpose: an extra optional INPUT slot here breaks the slot wiring of some graphs (e.g. generator).
+  ADD_SLOT(Vec3d, xform_diag_prev, PRIVATE, Vec3d{0., 0., 0.});
   ADD_SLOT(Drivers, drivers, INPUT, OPTIONAL, DocString{"List of Drivers {Cylinder, Surface, Ball, Mesh}"});
   ADD_SLOT(Classifier, ic, INPUT_OUTPUT, DocString{"Interaction lists classified according to their types"});
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
@@ -168,6 +170,18 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
     const Mat3d& xform = domain->xform();
     bool is_def_xform = !domain->xform_is_identity();
 
+    // strain rate of the periodic cell, from the change of the xform diagonal since the previous call (one call per
+    // time step). Zero at the first call (e.g. after a restart) and when the cell does not move.
+    Vec3d& h_prev = *xform_diag_prev;
+    const Vec3d h_now = {xform.m11, xform.m22, xform.m33};
+    Vec3d cell_strain_rate = {0., 0., 0.};
+    if (h_prev.x > 0.) {
+      cell_strain_rate = {(h_now.x - h_prev.x) / (*dt * h_now.x), (h_now.y - h_prev.y) / (*dt * h_now.y),
+                          (h_now.z - h_prev.z) / (*dt * h_now.z)};
+    }
+    h_prev = h_now;
+    const bool cell_moves = cell_strain_rate.x != 0. || cell_strain_rate.y != 0. || cell_strain_rate.z != 0.;
+
     const double time = *dt;
     auto& classifier = *ic;
     auto& queue = this->parallel_execution_queue();
@@ -196,9 +210,8 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
       const SingleMatContactParamsTAccessor<ContactParams> cp = {hkp};
       const SingleMatContactParamsTAccessor<ContactParams> cp_drvs = {hkp_drvs};
 
-      if (is_def_xform && cell_vh.has_value()) {  // [fork] affine velocity correction (deforming periodic cell)
-        const Vec3d& vh = *cell_vh;
-        DeformingCellXForm dc_xform = {xform, {vh.x / xform.m11, vh.y / xform.m22, vh.z / xform.m33}};
+      if (is_def_xform && cell_moves) {  // affine velocity of the deforming periodic cell
+        DeformingCellXForm dc_xform = {xform, cell_strain_rate};
         LinearXForm cp_xform = {xform};
         loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, dc_xform, __params__);
         loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
@@ -222,9 +235,8 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
       const MultiMatContactParamsTAccessor<ContactParams> cp = contact_parameters.get_multimat_accessor();
       const MultiMatContactParamsTAccessor<ContactParams> cp_drvs = contact_parameters.get_drivers_accessor();
 
-      if (is_def_xform && cell_vh.has_value()) {  // [fork] affine velocity correction (deforming periodic cell)
-        const Vec3d& vh = *cell_vh;
-        DeformingCellXForm dc_xform = {xform, {vh.x / xform.m11, vh.y / xform.m22, vh.z / xform.m33}};
+      if (is_def_xform && cell_moves) {  // affine velocity of the deforming periodic cell
+        DeformingCellXForm dc_xform = {xform, cell_strain_rate};
         LinearXForm cp_xform = {xform};
         loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, dc_xform, __params__);
         loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
