@@ -17,9 +17,9 @@ add_particles:
 init_new_particles:
   - set_fields:
      polyhedra: true
-     type:             [ Octahedron ]
-     group:            [          0 ]
-     random_quaterion: [       true ]
+     type:              [ Octahedron ]
+     group:             [          0 ]
+     random_quaternion: [       true ]
      region: AREA
 
 input_data:

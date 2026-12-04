@@ -1,0 +1,74 @@
+# Same setting as periodic_bonded_compression.msp with 27 bonded clusters (3x3x3 lattice), compressed further
+# until they come into contact: scale 1 -> 0.6 (t = 0.1, no contact) -> 0.45 (t = 0.2, contacts), then hold.
+# With xform_cell_vh, no bond breaks before the clusters meet (step ~166 700, compacity ~0.52); the bonds then break
+# under the contact forces (all at once here: identical clusters on a regular lattice, weak bonds g = 2e-5).
+# Without xform_cell_vh, all 27 bonds break at step ~330, while the clusters are still far apart.
+
+includes:
+  - config_fragmentation.msp
+  - config_xform.msp
+
+io_tree:
+  - io_config:
+     dir_name: "PeriodicBondedCompressionContactDir"
+
+input_data:
+  - read_conf_rockable:
+     filename: bonded_spheres_27.txt
+     bounds_mode: DOMAIN
+  - density_from_shape:
+     density: 0.006
+  - inertia_from_shape
+  - set_velocity:
+     value: [0, 0, 0]
+  - multimat_contact_params:
+     default_config: { kn: 1e5, kt: 8e4, mu: 0.3, damp_rate: 0.87}
+  - inner_bond_params:
+     default_config: { kn: 1.e4, kt: 8.e3, damp_rate: 0.87, g: 2.e-5 }
+
+compute_force:
+  - contact_multimat_polyhedron
+  - inner_bond_polyhedron
+
+# isotropic compression of the periodic box: 1 -> 0.6 (t = 0.1) -> 0.45 (t = 0.2), then hold
+xform_time_interpolate_byparts:
+  time_serie: [ 0.0, 0.1, 0.2, 0.25 ]
+  xform_serie: [
+    [ [1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0] ],
+    [ [0.6, 0, 0], [0, 0.6, 0], [0, 0, 0.6] ],
+    [ [0.45, 0, 0], [0, 0.45, 0], [0, 0, 0.45] ],
+    [ [0.45, 0, 0], [0, 0.45, 0], [0, 0, 0.45] ] ]
+
+# xform_cell_vh: box velocity (dh/dt) computed from the imposed xform, used by the bond and contact laws
+compute_loop_prolog:
+  - xform_function
+  - xform_cell_vh
+  - nbh_dist
+
+init_prolog:
+  - deformation_xform:
+      defbox: { extension: [ 1.0 , 1.0 , 1.0 ] }
+
+domain:
+  cell_size: 6.0
+  periodic: [true, true, true]
+  grid_dims: [2, 2, 2]
+  bounds: [[0, 0, 0], [12, 12, 12]]
+  expandable: false
+
+global:
+  simulation_analyses_frequency: 5000
+  analysis_dump_stress_tensor_frequency: 5000
+  simulation_dump_frequency: -1
+  simulation_end_iteration: 250000
+  simulation_log_frequency: 1000
+  simulation_paraview_frequency: 10000
+  apply_particle_sticking: true
+  sticking_threshold: 1e-4
+  dump_broken_interface: true
+  rcut_inc: 0.05
+
+
+analyses:
+  - domain_volume
+  - polyhedra_compacity
