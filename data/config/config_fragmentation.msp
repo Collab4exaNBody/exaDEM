@@ -5,7 +5,7 @@ includes:
 grid_flavor: grid_flavor_dem_fragmentation
 
 evaluate_polyhedron_displ:
-  rebind: { threshold: max_displ , result: particle_displ }
+  rebind: { threshold: max_displ_lab , result: particle_displ }
   body: 
     - vertex_displ_over
 

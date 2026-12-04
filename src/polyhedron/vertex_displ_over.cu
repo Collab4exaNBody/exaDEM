@@ -34,6 +34,8 @@ under the License.
 #include <exanb/compute/reduce_cell_particles.h>
 #include <mpi.h>
 
+#include <algorithm>
+
 // exaDEM
 #include <exaDEM/polyhedron/backup_dem.hpp>
 #include <exaDEM/shapes.hpp>
@@ -47,7 +49,8 @@ class VertexDisplacementOver : public OperatorNode {
       reduce_field_set{};
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
   ADD_SLOT(GridT, grid, INPUT, REQUIRED);
-  ADD_SLOT(double, threshold, INPUT, 0.0);
+  ADD_SLOT(double, threshold, INPUT, 0.0, DocString{"Half of the neighbor list skin (rcut_inc / 2), in lab space"});
+  ADD_SLOT(double, rcut_max, INPUT, REQUIRED, DocString{"Maximum center-to-center contact distance, in lab space"});
   ADD_SLOT(Domain, domain, INPUT);
   ADD_SLOT(bool, async, INPUT, false);
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
@@ -61,8 +64,10 @@ class VertexDisplacementOver : public OperatorNode {
   // -----------------------------------------------
   inline std::string documentation() const final {
     return R"EOF(
-        This operator computes the distance between each particle in grid input and it's backup position in backup_dem input.
-        sets result output to true if at least one particle has moved further than threshold.
+        This operator computes the non-affine displacement of each vertex since the backup_dem backup and sets result
+        to true if at least one vertex has moved further than threshold - 0.5 * ||F - I|| * (rcut_max + 2 * threshold),
+        F being the deformation gradient of the box since the backup. The box deformation is thus accounted for through
+        the neighbor distance rather than the absolute position, which makes the criterion independent of the box size.
 
         YAML example:
 
@@ -77,8 +82,10 @@ class VertexDisplacementOver : public OperatorNode {
     shapes& shps = *shapes_collection;
 
     // interest for auto here, is to be able to easily switch between single and double precision floats if needed.
-    const double max_dist = *threshold;
+    const double strain = box_strain_since_backup(backup_dem->xform_, domain->xform());
+    const double max_dist = std::max(0.0, *threshold - 0.5 * strain * (*rcut_max + 2.0 * (*threshold)));
     const double max_dist2 = max_dist * max_dist;
+    ldbg << "vertex_displ_over: box strain = " << strain << ", threshold = " << max_dist << std::endl;
 
     const ReduceCellParticlesOptions rcpo = traversal_real->get_reduce_cell_particles_options();
 
