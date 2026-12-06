@@ -35,8 +35,9 @@ namespace exaDEM {
 struct DEMBackupData {
   using DEMBackupVectorData = onika::memory::CudaMMVector<double>;
   using DEMBackupVectorIdx = onika::memory::CudaMMVector<uint32_t>;
-  DEMBackupVectorData data_;
+  DEMBackupVectorData data_;  // grid-space center + orientation
   DEMBackupVectorIdx index_map_;
+  Mat3d xform_ = onika::math::make_identity_matrix();
   static constexpr size_t components = 7;
 
   struct View {
@@ -63,6 +64,14 @@ void setup_dem_backup(DEMBackupData& backup_dem, TMPLC& cells, const IJK dims) {
   backup_dem.data_.resize(DEMBackupData::components * shift);
 }
 
+// ||F - I||_F with F = xform_cur * xform_pre^-1
+inline double box_strain_since_backup(const Mat3d& xform_pre, const Mat3d& xform_cur) {
+  const Mat3d e = xform_cur * inverse(xform_pre) - onika::math::make_identity_matrix();
+  return std::sqrt(e.m11 * e.m11 + e.m12 * e.m12 + e.m13 * e.m13 + e.m21 * e.m21 + e.m22 * e.m22 + e.m23 * e.m23 +
+                   e.m31 * e.m31 + e.m32 * e.m32 + e.m33 * e.m33);
+}
+
+// Non-affine vertex displacement only: the box deformation is accounted for by box_strain_since_backup().
 template <bool defbox>
 struct ReduceMaxVertexDisplacementFunctor {
   DEMBackupData::View backup_;
@@ -76,21 +85,19 @@ struct ReduceMaxVertexDisplacementFunctor {
                                                 exanb::reduce_thread_local_t = {}) const {
     const double* __restrict__ rb = backup_.data_.data() + backup_.index_map_[cell];
 
-    Vec3d new_center = {rx, ry, rz};
-    if constexpr (defbox) {
-      new_center = xform_ * new_center;
-    }
-
-    // try another data layout
     size_t p = DEMBackupData::components * j;
     Quaternion old_orientation = {rb[p + 3], rb[p + 4], rb[p + 5], rb[p + 6]};
-    Vec3d old_center = {rb[p], rb[p + 1], rb[p + 2]};  // xform * pos at old timestep
+    Vec3d center_displ = Vec3d{rx, ry, rz} - Vec3d{rb[p], rb[p + 1], rb[p + 2]};
+    if constexpr (defbox) {
+      center_displ = xform_ * center_displ;
+    }
 
+    constexpr Vec3d origin = {0.0, 0.0, 0.0};
     const auto& shp = shps_[type];
     const int nv = shp.get_number_of_vertices();
     for (int v = 0; v < nv; v++) {
-      const Vec3d old_vertex = shp.get_vertex(v, old_center, homothety, old_orientation);
-      const Vec3d new_vertex = shp.get_vertex(v, new_center, homothety, orientation);
+      const Vec3d old_vertex = shp.get_vertex(v, origin, homothety, old_orientation);
+      const Vec3d new_vertex = shp.get_vertex(v, center_displ, homothety, orientation);
       const Vec3d dr = new_vertex - old_vertex;
       if (dot(dr, dr) >= threshold_sqr_) {
         ++count_over_dist2;
