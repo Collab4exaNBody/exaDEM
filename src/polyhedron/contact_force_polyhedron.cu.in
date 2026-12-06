@@ -54,8 +54,6 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
   ADD_SLOT(MultiMatParamsT<ContactParams>, multimat_cp, INPUT, OPTIONAL,
            DocString{"List of contact parameters for simulations with multiple materials"});
   ADD_SLOT(double, dt, INPUT, REQUIRED);
-  // previous diagonal of the domain xform, to get the velocity of a deforming periodic cell (affine velocity).
-  // PRIVATE on purpose: an extra optional INPUT slot here breaks the slot wiring of some graphs (e.g. generator).
   ADD_SLOT(Vec3d, xform_diag_prev, PRIVATE, Vec3d{0., 0., 0.});
   ADD_SLOT(Drivers, drivers, INPUT, OPTIONAL, DocString{"List of Drivers {Cylinder, Surface, Ball, Mesh}"});
   ADD_SLOT(Classifier, ic, INPUT_OUTPUT, DocString{"Interaction lists classified according to their types"});
