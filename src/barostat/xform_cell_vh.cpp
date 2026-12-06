@@ -20,7 +20,7 @@ class XFormCellVhNode : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-        [fork] cell_vh = (h(t) - h(t-dt)) / dt for an imposed diagonal xform, so that bond and contact laws use the
+        cell_vh = (h(t) - h(t-dt)) / dt for an imposed diagonal xform, so that bond and contact laws use the
         affine velocity correction (DeformingCellXForm). Place right after xform_function.
       )EOF";
   }
