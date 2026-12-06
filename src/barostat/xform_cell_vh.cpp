@@ -1,11 +1,3 @@
-/* [fork metamodele, hors depot officiel exaDEM]
-   Vitesse de la boite (cell_vh) quand la deformation de la boite periodique est IMPOSEE (xform_function, ex.
-   xform_time_interpolate_byparts) et non pilotee par le barostat. Les vitesses des particules stockees sont des
-   vitesses relatives au champ affine : sans cell_vh, les lois de contact et de liens calculent la vitesse relative
-   sans la partie affine, et les ressorts tangentiels accumulent un deplacement parasite (un grain BCM isole dans
-   une boite qui se contracte voit ses liens rompre). Avec cell_vh, inner_bond_polyhedron et
-   contact_multimat_polyhedron utilisent DeformingCellXForm (meme correction que pour le barostat, #413).
-   A placer juste apres xform_function dans compute_loop_prolog. Boite diagonale seulement. */
 #include <exanb/core/domain.h>
 #include <onika/math/basic_types_operators.h>
 #include <onika/scg/operator.h>
