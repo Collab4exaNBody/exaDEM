@@ -75,7 +75,6 @@ struct ContactLawFunc {
    */
   template <typename TMPLC>
   ONIKA_HOST_DEVICE_FUNC inline const Vec3d get_v(TMPLC& cell, const int p, const Vec3d& r) const {
-    // [fork] affine part of the velocity for a deforming periodic cell (DeformingCellXForm), identity otherwise
     return transform_vel(xform, Vec3d{cell[field::vx][p], cell[field::vy][p], cell[field::vz][p]}, r);
   }
 
