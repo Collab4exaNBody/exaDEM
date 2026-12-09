@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<VTKFile type="PPolyData"> 
+  <PPolyData GhostLevel="0">
+    <PPointData>
+      <PDataArray type="Int64" Name="Id"  NumberOfComponents="1"/>
+      <PDataArray type="Int32" Name="Type"  NumberOfComponents="1"/>
+    </PPointData>
+    <PPoints>
+      <PDataArray type="Float64" NumberOfComponents="3"/>
+    </PPoints> 
+    <PLines>
+      <PDataArray type="Int32" Name="connectivity"  NumberOfComponents="1"/>
+      <PDataArray type="Int32" Name="offsets"  NumberOfComponents="1"/>
+    </PLines> 
+    <Piece Source="obb_0000080000/000000.vtp"/>
+  </PPolyData>
+</VTKFile>

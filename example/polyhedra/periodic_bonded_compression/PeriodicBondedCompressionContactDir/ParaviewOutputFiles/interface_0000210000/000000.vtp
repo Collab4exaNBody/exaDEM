@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<VTKFile type="PolyData">
+  <PolyData>
+    <Piece NumberOfPoints="0" NumberOfLines="0" NumberOfPolys="0">
+    <PointData>
+      <DataArray type="Int64" Name="Id"  NumberOfComponents="1" format="ascii">
