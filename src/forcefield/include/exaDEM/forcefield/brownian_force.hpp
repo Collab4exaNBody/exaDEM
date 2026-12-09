@@ -31,15 +31,14 @@ ONIKA_HOST_DEVICE_FUNC inline void brownian_draw6(uint64_t seed, uint64_t id, ui
 
 // ---- le foncteur ----
 struct BrownianForceFunctor {
-  double six_pi_eta;     
-  double two_kT_over_dt;  
-  uint64_t seed;          
-  uint64_t step;          
-  double eight_pi_eta;    
+  double six_pi_eta;
+  double two_kT_over_dt;
+  uint64_t seed;
+  uint64_t step;
+  double eight_pi_eta;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t id, double a, double vx, double vy, double vz,
-                                                double& fx, double& fy, double& fz,
-                                                const Vec3d& vrot, Vec3d& mom) const {
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t id, double a, double vx, double vy, double vz, double& fx,
+                                                double& fy, double& fz, const Vec3d& vrot, Vec3d& mom) const {
     double g[6];
     brownian_draw6(seed, id, step, g);
 

@@ -36,12 +36,12 @@ namespace exaDEM {
 using namespace exanb;
 
 template <typename GridT,
-          class = AssertGridHasFields<GridT, field::_id, field::_radius, field::_vx, field::_vy, field::_vz,
-                                      field::_fx, field::_fy, field::_fz, field::_vrot, field::_mom>>
+          class = AssertGridHasFields<GridT, field::_id, field::_radius, field::_vx, field::_vy, field::_vz, field::_fx,
+                                      field::_fy, field::_fz, field::_vrot, field::_mom>>
 class BrownianForce : public OperatorNode {
-  using ComputeFields = field_accessor_tuple_from_field_set_t<
-      FieldSet<field::_id, field::_radius, field::_vx, field::_vy, field::_vz, field::_fx, field::_fy, field::_fz,
-               field::_vrot, field::_mom>>;
+  using ComputeFields =
+      field_accessor_tuple_from_field_set_t<FieldSet<field::_id, field::_radius, field::_vx, field::_vy, field::_vz,
+                                                     field::_fx, field::_fy, field::_fz, field::_vrot, field::_mom>>;
   static constexpr ComputeFields compute_field_set{};
 
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
@@ -78,18 +78,13 @@ class BrownianForce : public OperatorNode {
         )EOF";
   }
 
-inline void execute() final {    
-  const double h = *hydro_factor;                                                 
-  BrownianForceFunctor funcP{6.0 * M_PI * (*viscosity)*h,                           
-                             2.0 * (*kT) / (*dt),
-                             static_cast<uint64_t>(*seed),
-                             static_cast<uint64_t>(*timestep),
-                             8.0 * M_PI * (*viscosity) * h * h * h};
-  const ComputeCellParticlesOptions ccpo =                                        
-      traversal_real->get_compute_cell_particles_options();
-  compute_cell_particles(*grid, false, funcP, compute_field_set,                  
-                         parallel_execution_context(), ccpo);
-}
+  inline void execute() final {
+    const double h = *hydro_factor;
+    BrownianForceFunctor funcP{6.0 * M_PI * (*viscosity) * h, 2.0 * (*kT) / (*dt), static_cast<uint64_t>(*seed),
+                               static_cast<uint64_t>(*timestep), 8.0 * M_PI * (*viscosity) * h * h * h};
+    const ComputeCellParticlesOptions ccpo = traversal_real->get_compute_cell_particles_options();
+    compute_cell_particles(*grid, false, funcP, compute_field_set, parallel_execution_context(), ccpo);
+  }
 };
 
 // === register factories ===
