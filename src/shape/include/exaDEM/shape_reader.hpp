@@ -21,9 +21,7 @@ under the License.
 
 #include <cassert>
 #include <exaDEM/shapes.hpp>
-#include <filesystem>
 #include <fstream>
-#include <regex>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {

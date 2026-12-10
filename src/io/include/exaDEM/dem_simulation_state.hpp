@@ -21,7 +21,6 @@ under the License.
 #include <onika/math/basic_types.h>
 #include <onika/math/basic_types_operators.h>
 
-#include <cstdlib>
 
 namespace exaDEM {
 class SimulationState {

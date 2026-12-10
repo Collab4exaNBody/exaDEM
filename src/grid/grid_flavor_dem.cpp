@@ -21,9 +21,7 @@ under the License.
 #include <onika/scg/operator_slot.h>
 #include <onika/scg/operator_factory.h>
 #include <exanb/core/grid.h>
-#include <exanb/core/grid_fields.h>
 
-#include <mpi.h>
 
 namespace exaDEM {
 using namespace exanb;

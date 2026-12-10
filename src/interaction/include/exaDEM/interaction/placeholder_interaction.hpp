@@ -18,7 +18,6 @@ under the License.
 */
 #pragma once
 
-#include <iostream>
 // #include <ostream>
 #include <onika/math/basic_types.h>
 #include <onika/math/basic_types_stream.h>
