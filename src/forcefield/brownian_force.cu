@@ -47,7 +47,6 @@ class BrownianForce : public OperatorNode {
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
   ADD_SLOT(GridT, grid, INPUT_OUTPUT, REQUIRED);
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
-  // slots globaux : connectés automatiquement par leur nom
   ADD_SLOT(double, dt, INPUT, REQUIRED, DocString{"time step"});
   ADD_SLOT(long, timestep, INPUT, REQUIRED, DocString{"iteration number"});
   // paramètres lus dans le .msp
