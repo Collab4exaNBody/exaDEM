@@ -31,7 +31,7 @@ particle_regions:
      quadric:
        shape: sphere
        transform:
-         - scale: [ 5 , 5, 5 ]          # zone de remplissage initiale, plus petite que la boule
+         - scale: [ 5 , 5, 5 ]
 
 input_data:
   - init_rcb_grid
