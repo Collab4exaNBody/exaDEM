@@ -1,0 +1,89 @@
+# Mouvement brownien de sphères de rayon 0.25 confinées dans une sphère englobante fixe.
+# Variante de brownien_sphere_englobante.msp avec des particules 2 fois plus petites.
+#
+# Unités réduites : rayon a = 0.25, masse volumique 1, viscosité eta = 1, kT = 1.
+#   m      = 4/3 pi a^3 rho   = 0.0654     (/8)
+#   zeta_t = 6 pi eta a       = 4.71       (/2)
+#   tau_I  = m / zeta_t       = 0.0139     (/4)
+#   D      = kT / zeta_t      = 0.212      (x2 : les petites diffusent 2 fois plus vite)
+#   tau_B  = a^2 / D          = 0.295      -> tau_I / tau_B = 0.047
+#   contact : kn = 4e4 -> tau_C = sqrt(m/kn) = 1.28e-3 = tau_I / 11 ; dt = 1e-4 = tau_C / 13
+#   (avec kn = 1e4 inchangé, tau_C ne serait que tau_I / 5 : trop proche)
+#   même réseau qu'avant -> ~155 sphères, fraction volumique ~1 %.
+#   durée 50 : déplacement moyen sqrt(6 D t) ~ 8 > rayon de la boule.
+#
+# Attendu :
+#   - log, énergie cinétique par particule -> 1.5 (= 3/2 kT)
+#   - log, "énergie de rotation" par particule -> 60 (1/2 m w^2 = 3/2 kT x m/I = 1.5 / (0.4 a^2))
+#   - Paraview : 200 images (une toutes les 0.25 unités de temps) pour des trajectoires lisses.
+#   - Pour moins d'agitation : kT: 0.1 (D / 10).
+grid_flavor: grid_flavor_dem
+
+includes:
+  - config_spheres.msp
+
+io_tree:
+  - io_config:
+     dir_name: "BrownienSphereEnglobanteA025"
+
+particle_regions:
+  - SPHERE:
+     quadric:
+       shape: sphere
+       transform:
+         - scale: [ 5 , 5, 5 ]
+
+input_data:
+  - init_rcb_grid
+  - particle_type:
+     type: [ Sphere1 ]
+     group: [       0 ]
+  - lattice:
+      structure: SC
+      types: [ Sphere1 ]
+      size: [ 1.5 , 1.5 , 1.5 ]
+      region: SPHERE
+  - set_fields:
+     polyhedra: false
+     type:           [ Sphere1 ]
+     group:          [       0 ]
+     radius:         [    0.25 ]
+     density:        [     1.0 ]
+     velocity:       [ [0,0,0] ]
+     sigma_velocity: [     0.0 ]
+
+setup_drivers:
+  - register_ball:
+     id: 0
+     state: {center: [0,0,0], radius: 6}
+     params: { motion_type: STATIONARY }
+
+compute_force:
+  - brownian_force:
+     kT: 1.0
+     viscosity: 10.0
+     hydro_factor: 1.0
+     seed: 2026
+  - contact_sphere:
+     config: { kn: 40000, kt: 0.0, kr: 0.0, mu: 0.0, damp_rate: 0.1}
+     config_driver: { kn: 40000, kt: 0.0, kr: 0.0, mu: 0.0, damp_rate: 0.1}
+
+analyses:
+  - particle_barycenter:
+     types: [0]
+
+domain:
+  cell_size: 2.0
+  periodic: [false,false,false]
+  grid_dims: [7, 7, 7]
+  bounds: [[-7,-7,-7], [7,7,7]]
+  expandable: false
+
+global:
+  simulation_dump_frequency: -1
+  simulation_end_iteration: 500000      # t = 50
+  simulation_log_frequency: 1000
+  simulation_paraview_frequency: 1200   # 200 images
+  simulation_analyses_frequency: 2500
+  dt: 0.0001 s
+  rcut_inc: 0.2
