@@ -379,6 +379,10 @@ struct ContactLawRShapeDriverFunc {
         if (need_forces(driver.motion_type_)) {
           EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
         }
+        if (driver.need_moment()) {
+          EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                   compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
+        }
       }
 
       //  j to i
@@ -398,6 +402,10 @@ struct ContactLawRShapeDriverFunc {
         item[attr::friction] = -item[attr::friction];
         if (need_forces(driver.motion_type_)) {
           EXADEM_CU_ADD_AGGREGATED(driver.forces(), f);
+        }
+        if (driver.need_moment()) {
+          EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                   compute_moments(contact_position, driver.position(), f, item[attr::moment]));
         }
       }
     } else {
