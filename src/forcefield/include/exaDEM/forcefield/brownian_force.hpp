@@ -28,7 +28,6 @@ ONIKA_HOST_DEVICE_FUNC inline void brownian_draw6(uint64_t seed, uint64_t id, ui
   }
 }
 
-// ---- le foncteur ----
 struct BrownianForceFunctor {
   double six_pi_eta;
   double two_kT_over_dt;
