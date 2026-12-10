@@ -26,10 +26,8 @@ under the License.
 #include <exanb/core/grid_fields.h>
 #include <exanb/core/check_particles_inside_cell.h>
 
-
 #include <exanb/mpi/ghosts_comm_scheme.h>
 #include <exanb/mpi/update_ghosts.h>
-
 
 namespace exaDEM {
 using namespace exanb;

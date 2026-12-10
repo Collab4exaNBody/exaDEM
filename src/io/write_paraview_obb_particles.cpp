@@ -28,7 +28,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 #include <onika/string_utils.h>
 
-
 // exanb
 
 #include <exanb/compute/compute_pair_optional_args.h>

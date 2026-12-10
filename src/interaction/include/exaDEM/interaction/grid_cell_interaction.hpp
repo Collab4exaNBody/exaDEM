@@ -23,7 +23,6 @@ under the License.
 #include <exanb/extra_storage/migration_helper.hpp>
 #include <exaDEM/interaction/placeholder_interaction.hpp>
 
-
 /************************************************************************************
  * interaction storage for the whole grid.
  ***********************************************************************************/

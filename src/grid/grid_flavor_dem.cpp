@@ -22,7 +22,6 @@ under the License.
 #include <onika/scg/operator_factory.h>
 #include <exanb/core/grid.h>
 
-
 namespace exaDEM {
 using namespace exanb;
 template <class GridT, class FieldSubSetT = typename GridT::field_set_t>

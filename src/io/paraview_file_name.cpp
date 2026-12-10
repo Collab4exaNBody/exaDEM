@@ -23,7 +23,6 @@ under the License.
 #include <onika/log.h>
 #include <onika/string_utils.h>
 
-
 namespace exanb {
 
 class TimeStepParaviewFileNameOperator : public OperatorNode {
