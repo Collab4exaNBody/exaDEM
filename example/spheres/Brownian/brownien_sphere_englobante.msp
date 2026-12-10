@@ -50,7 +50,7 @@ input_data:
      radius:         [    0.25 ]
      density:        [     1.0 ]
      velocity:       [ [0,0,0] ]
-     sigma_velocity: [     0.0 ]       # départ au repos : thermalisation en quelques tau_I
+     sigma_velocity: [     0.0 ]
 
 setup_drivers:
   - register_ball:
