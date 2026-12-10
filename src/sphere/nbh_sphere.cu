@@ -178,59 +178,31 @@ class UpdateContactInteractionSphere : public OperatorNode {
               continue;
             }
 
-            if (type == DRIVER_TYPE::CYLINDER) {
-              item.pair_.type_ = InteractionTypeId::VertexCylinder;
-              pd.id_ = drvs_idx;
-              Cylinder& driver = drvs.get_typed_driver<Cylinder>(drvs_idx);
-              for (size_t p = 0; p < n_particles; p++) {
-                const Vec3d r = {rx[p], ry[p], rz[p]};
-                const double rVerletMax = rad[p] + rVerlet;
-                if (driver.filter(rVerletMax, r)) {
-                  pi.p_ = p;
-                  pi.id_ = id_a[p];
-                  item.reset();
-                  manager.add_item(item);
+            drvs.apply(drvs_idx, [&](auto& driver) {
+              using DriverT = std::decay_t<decltype(driver)>;
+              if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+                for (size_t p = 0; p < n_particles; p++) {
+                  // a sphere can have multiple interactions with a RShape driver
+                  auto items = detection_sphere_driver(driver, cell_a, p, id_a[p], drvs_idx, rx[p], ry[p], rz[p],
+                                                       rad[p], rVerlet);
+                  for (auto& it : items) {
+                    manager.add_item(it);
+                  }
+                }
+              } else {
+                item.pair_.type_ = InteractionTypeId::vertex_driver(get_type<DriverT>());
+                for (size_t p = 0; p < n_particles; p++) {
+                  const Vec3d r = {rx[p], ry[p], rz[p]};
+                  const double rVerletMax = rad[p] + rVerlet;
+                  if (driver.filter(rVerletMax, r)) {
+                    pi.p_ = p;
+                    pi.id_ = id_a[p];
+                    item.reset();
+                    manager.add_item(item);
+                  }
                 }
               }
-            } else if (type == DRIVER_TYPE::SURFACE) {
-              item.pair_.type_ = InteractionTypeId::VertexSurface;
-              pd.id_ = drvs_idx;
-              Surface& driver = drvs.get_typed_driver<Surface>(drvs_idx);
-              for (size_t p = 0; p < n_particles; p++) {
-                const Vec3d r = {rx[p], ry[p], rz[p]};
-                const double rVerletMax = rad[p] + rVerlet;
-                if (driver.filter(rVerletMax, r)) {
-                  pi.p_ = p;
-                  pi.id_ = id_a[p];
-                  item.reset();
-                  manager.add_item(item);
-                }
-              }
-            } else if (type == DRIVER_TYPE::BALL) {
-              item.pair_.type_ = InteractionTypeId::VertexBall;
-              pd.id_ = drvs_idx;
-              Ball& driver = drvs.get_typed_driver<Ball>(drvs_idx);
-              for (size_t p = 0; p < n_particles; p++) {
-                const Vec3d r = {rx[p], ry[p], rz[p]};
-                const double rVerletMax = rad[p] + rVerlet;
-                if (driver.filter(rVerletMax, r)) {
-                  pi.p_ = p;
-                  pi.id_ = id_a[p];
-                  item.reset();
-                  manager.add_item(item);
-                }
-              }
-            } else if (type == DRIVER_TYPE::RSHAPE) {
-              auto& driver = drvs.get_typed_driver<RShapeDriver>(drvs_idx);
-              for (size_t p = 0; p < n_particles; p++) {
-                // a sphere can have multiple interactions with a RShape driver
-                auto items =
-                    detection_sphere_driver(driver, cell_a, p, id_a[p], drvs_idx, rx[p], ry[p], rz[p], rad[p], rVerlet);
-                for (auto& it : items) {
-                  manager.add_item(it);
-                }
-              }
-            }
+            });
           }
         }
 

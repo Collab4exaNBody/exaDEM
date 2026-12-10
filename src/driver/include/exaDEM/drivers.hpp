@@ -31,13 +31,22 @@ under the License.
 #include <iomanip>
 #include <sstream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace exaDEM {
-template <typename FuncT>
-struct ApplyDriverFunctorTraits {
-  static constexpr bool use_motion = false;
-};
+namespace driver_detail {
+// Calls func(driver, motion) if the functor accepts the motion parameters, func(driver) otherwise.
+template <class FuncT, class DriverT, class MotionT>
+inline decltype(auto) invoke(FuncT& func, DriverT& driver, MotionT& motion) {
+  if constexpr (std::is_invocable_v<FuncT&, DriverT&, MotionT&>) {
+    return func(driver, motion);
+  } else {
+    return func(driver);
+  }
+}
+}  // namespace driver_detail
 
 struct Drivers {
   /**
@@ -99,59 +108,40 @@ struct Drivers {
     return driver_vec[type_index_[idx].index_];
   }
 
+  /**
+   * @brief Calls func on the driver idx with its concrete type, i.e. func(driver, motion) if func accepts the
+   * motion parameters, func(driver) otherwise.
+   */
   template <class FuncT>
-  inline auto apply(int idx, FuncT& func) {
-    assert(idx >= 0 && idx < static_cast<int>(type_index_cpu_.size()) && type_index_cpu_.size() == type_index_.size());
-    DRIVER_TYPE t = type_index_cpu_[idx].type_;
-    assert(t != DRIVER_TYPE::UNDEFINED);
-    if constexpr (ApplyDriverFunctorTraits<FuncT>::use_motion) {
-      if (t == DRIVER_TYPE::CYLINDER) {
-        return func(data_.get_nth<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[idx].index_], motion_[idx]);
-      } else if (t == DRIVER_TYPE::SURFACE) {
-        return func(data_.get_nth<DRIVER_TYPE::SURFACE>()[type_index_cpu_[idx].index_], motion_[idx]);
-      } else if (t == DRIVER_TYPE::BALL) {
-        return func(data_.get_nth<DRIVER_TYPE::BALL>()[type_index_cpu_[idx].index_], motion_[idx]);
-      } else if (t == DRIVER_TYPE::RSHAPE) {
-        return func(data_.get_nth<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[idx].index_], motion_[idx]);
+  inline decltype(auto) apply(const int idx, FuncT&& func) {
+    return apply_impl(*this, idx, func);
+  }
+
+  template <class FuncT>
+  inline decltype(auto) apply(const int idx, FuncT&& func) const {
+    return apply_impl(*this, idx, func);
+  }
+
+ private:
+  template <size_t N = 0, class SelfT, class FuncT>
+  static inline decltype(auto) apply_impl(SelfT& self, const int idx, FuncT& func) {
+    assert(idx >= 0 && idx < static_cast<int>(self.type_index_cpu_.size()));
+    const DriverTypeAndIndex& ti = self.type_index_cpu_[idx];
+    if constexpr (N + 1 < DRIVER_TYPE_SIZE) {
+      if (ti.type_ != N) {
+        return apply_impl<N + 1>(self, idx, func);
       }
+    } else if (ti.type_ != N) {
       exanb::fatal_error() << "Internal error: unsupported driver type encountered" << std::endl;
-      static Cylinder tmp;
-      return func(tmp, motion_[idx]);
+    }
+    if constexpr (std::is_const_v<SelfT>) {
+      return driver_detail::invoke(func, self.data_.template get_nth_const<N>()[ti.index_], self.motion_[idx]);
     } else {
-      if (t == DRIVER_TYPE::CYLINDER) {
-        return func(data_.get_nth<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[idx].index_]);
-      } else if (t == DRIVER_TYPE::SURFACE) {
-        return func(data_.get_nth<DRIVER_TYPE::SURFACE>()[type_index_cpu_[idx].index_]);
-      } else if (t == DRIVER_TYPE::BALL) {
-        return func(data_.get_nth<DRIVER_TYPE::BALL>()[type_index_cpu_[idx].index_]);
-      } else if (t == DRIVER_TYPE::RSHAPE) {
-        return func(data_.get_nth<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[idx].index_]);
-      }
-      exanb::fatal_error() << "Internal error: unsupported driver type encountered" << std::endl;
-      static Cylinder tmp;
-      return func(tmp);
+      return driver_detail::invoke(func, self.data_.template get_nth<N>()[ti.index_], self.motion_[idx]);
     }
   }
 
-  template <class FuncT>
-  inline auto apply(const int idx, const FuncT& func) {
-    assert(idx >= 0 && idx < static_cast<int>(type_index_cpu_.size()) && type_index_cpu_.size() == type_index_.size());
-    DRIVER_TYPE t = type_index_cpu_[idx].type_;
-    assert(t != DRIVER_TYPE::UNDEFINED);
-    if (t == DRIVER_TYPE::CYLINDER) {
-      return func(data_.get_nth<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[idx].index_]);
-    } else if (t == DRIVER_TYPE::SURFACE) {
-      return func(data_.get_nth<DRIVER_TYPE::SURFACE>()[type_index_cpu_[idx].index_]);
-    } else if (t == DRIVER_TYPE::BALL) {
-      return func(data_.get_nth<DRIVER_TYPE::BALL>()[type_index_cpu_[idx].index_]);
-    } else if (t == DRIVER_TYPE::RSHAPE) {
-      return func(data_.get_nth<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[idx].index_]);
-    }
-    exanb::fatal_error() << "Internal error: unsupported driver type encountered" << std::endl;
-    static Cylinder tmp;
-    return func(tmp);
-  }
-
+ public:
   /**
    * @brief Adds a driver to the Drivers collection at the specified index.
    * @tparam T The type of driver to be added.
@@ -194,10 +184,9 @@ struct Drivers {
     type_index_.clear();
     type_index_cpu_.clear();
     motion_.clear();
-    data_.get_nth<DRIVER_TYPE::CYLINDER>().clear();
-    data_.get_nth<DRIVER_TYPE::SURFACE>().clear();
-    data_.get_nth<DRIVER_TYPE::BALL>().clear();
-    data_.get_nth<DRIVER_TYPE::RSHAPE>().clear();
+    [this]<size_t... N>(std::index_sequence<N...>) {
+      (data_.get_nth<N>().clear(), ...);
+    }(std::make_index_sequence<DRIVER_TYPE_SIZE>{});
   }
 
   // Accessors
@@ -261,19 +250,10 @@ struct Drivers {
   inline bool check_motion_type_coherence() const {
     bool coherent = true;
     for (size_t i = 0; i < type_index_cpu_.size(); i++) {
-      DRIVER_TYPE t = type_index_cpu_[i].type_;
-      MotionType effective;
-      if (t == DRIVER_TYPE::CYLINDER) {
-        effective = data_.get_nth_const<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[i].index_].motion_type_;
-      } else if (t == DRIVER_TYPE::SURFACE) {
-        effective = data_.get_nth_const<DRIVER_TYPE::SURFACE>()[type_index_cpu_[i].index_].motion_type_;
-      } else if (t == DRIVER_TYPE::BALL) {
-        effective = data_.get_nth_const<DRIVER_TYPE::BALL>()[type_index_cpu_[i].index_].motion_type_;
-      } else if (t == DRIVER_TYPE::RSHAPE) {
-        effective = data_.get_nth_const<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[i].index_].motion_type_;
-      } else {
-        continue;  // UNDEFINED driver, nothing to compare
+      if (type_index_cpu_[i].type_ == DRIVER_TYPE::UNDEFINED) {
+        continue;
       }
+      const MotionType effective = apply(i, [](const auto& drv) { return drv.motion_type_; });
       if (effective != motion_[i].input_motion_type_) {
         exanb::lout << "Driver [" << i << "]: motion type mismatch between the CPU cache ("
                     << motion_type_to_string(motion_[i].input_motion_type_) << ") and the driver data ("
@@ -290,31 +270,14 @@ struct Drivers {
   template <class StreamT>
   inline void print_drivers_detailed(StreamT& out) const {
     for (size_t i = 0; i < this->get_size(); i++) {
-      auto t = type_index_cpu_[i].type_;
-      if (t != DRIVER_TYPE::UNDEFINED) {
-        out << "Driver [" << i << "]:" << std::endl;
-        MotionType motion_type;
-        if (t == DRIVER_TYPE::CYLINDER) {
-          auto& driver = data_.get_nth_const<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[i].index_];
-          driver.print(out);
-          motion_type = driver.motion_type_;
-        } else if (t == DRIVER_TYPE::SURFACE) {
-          auto& driver = data_.get_nth_const<DRIVER_TYPE::SURFACE>()[type_index_cpu_[i].index_];
-          driver.print(out);
-          motion_type = driver.motion_type_;
-        } else if (t == DRIVER_TYPE::BALL) {
-          auto& driver = data_.get_nth_const<DRIVER_TYPE::BALL>()[type_index_cpu_[i].index_];
-          driver.print(out);
-          motion_type = driver.motion_type_;
-        } else if (t == DRIVER_TYPE::RSHAPE) {
-          auto& driver = data_.get_nth_const<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[i].index_];
-          driver.print(out);
-          motion_type = driver.motion_type_;
-        } else {
-          continue;
-        }
-        motion_[i].print_driver_params(motion_type, out);
+      if (type_index_cpu_[i].type_ == DRIVER_TYPE::UNDEFINED) {
+        continue;
       }
+      out << "Driver [" << i << "]:" << std::endl;
+      apply(i, [&out](const auto& drv, const Driver_params& motion) {
+        drv.print(out);
+        motion.print_driver_params(drv.motion_type_, out);
+      });
     }
   }
 
@@ -346,47 +309,30 @@ struct Drivers {
       if (t == DRIVER_TYPE::UNDEFINED) {
         continue;
       }
-      MotionType motion_type;
       std::ostringstream oss;
       auto fmt = [&oss](const auto& v) -> std::string {
         oss.str("");
         oss << v;
         return oss.str();
       };
-      if (t == DRIVER_TYPE::CYLINDER) {
-        auto& d = data_.get_nth_const<DRIVER_TYPE::CYLINDER>()[type_index_cpu_[i].index_];
-        motion_type = d.motion_type_;
+      col[2] = apply(i, [&](const auto& d) {
+        using DriverT = std::decay_t<decltype(d)>;
         col[3] = fmt(d.fields_.center_);
         col[4] = fmt(d.fields_.vel_);
         col[5] = fmt(d.fields_.vrot_);
-        col[6] = fmt(d.fields_.radius_);
-        col[7] = fmt(d.fields_.axis_);
-      } else if (t == DRIVER_TYPE::SURFACE) {
-        auto& d = data_.get_nth_const<DRIVER_TYPE::SURFACE>()[type_index_cpu_[i].index_];
-        motion_type = d.motion_type_;
-        col[3] = fmt(d.fields_.center_);
-        col[4] = fmt(d.fields_.vel_);
-        col[5] = fmt(d.fields_.vrot_);
-        col[8] = fmt(d.fields_.offset_);
-        col[9] = fmt(d.fields_.normal_);
-      } else if (t == DRIVER_TYPE::BALL) {
-        auto& d = data_.get_nth_const<DRIVER_TYPE::BALL>()[type_index_cpu_[i].index_];
-        motion_type = d.motion_type_;
-        col[3] = fmt(d.fields_.center_);
-        col[4] = fmt(d.fields_.vel_);
-        col[5] = fmt(d.fields_.vrot_);
-        col[6] = fmt(d.fields_.radius_);
-      } else if (t == DRIVER_TYPE::RSHAPE) {
-        auto& d = data_.get_nth_const<DRIVER_TYPE::RSHAPE>()[type_index_cpu_[i].index_];
-        motion_type = d.motion_type_;
-        col[3] = fmt(d.fields_.center_);
-        col[4] = fmt(d.fields_.vel_);
-        col[5] = fmt(d.fields_.vrot_);
-        col[10] = d.shp_.name_;
-      } else {
-        continue;
-      }
-      col[2] = motion_type_to_string(motion_type);
+        if constexpr (std::is_same_v<DriverT, Cylinder>) {
+          col[6] = fmt(d.fields_.radius_);
+          col[7] = fmt(d.fields_.axis_);
+        } else if constexpr (std::is_same_v<DriverT, Surface>) {
+          col[8] = fmt(d.fields_.offset_);
+          col[9] = fmt(d.fields_.normal_);
+        } else if constexpr (std::is_same_v<DriverT, Ball>) {
+          col[6] = fmt(d.fields_.radius_);
+        } else if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+          col[10] = d.shp_.name_;
+        }
+        return motion_type_to_string(d.motion_type_);
+      });
     }
 
     size_t label_w = 0;
@@ -447,6 +393,7 @@ struct Drivers {
 };
 
 // read only proxy for drivers list
+static_assert(DRIVER_TYPE_SIZE == 4, "DriversGPUAccessor lists the driver types explicitly");
 struct DriversGPUAccessor {
   size_t nb_drivers_ = 0;
   Drivers::DriverTypeAndIndex* const __restrict__ type_index_ = nullptr;
@@ -464,6 +411,22 @@ struct DriversGPUAccessor {
                drvs.data_.get_nth<3>().data()}),
         data_size_({drvs.data_.get_nth<0>().size(), drvs.data_.get_nth<1>().size(), drvs.data_.get_nth<2>().size(),
                     drvs.data_.get_nth<3>().size()}) {}
+
+  /**
+   * @brief Calls func(driver) on the driver idx with its concrete type. idx must be a defined driver.
+   */
+  template <size_t N = 0, class FuncT>
+  ONIKA_HOST_DEVICE_FUNC inline decltype(auto) apply(const int idx, FuncT&& func) const {
+    assert(idx >= 0 && idx < static_cast<int>(nb_drivers_));
+    const Drivers::DriverTypeAndIndex& ti = type_index_[idx];
+    if constexpr (N + 1 < DRIVER_TYPE_SIZE) {
+      if (ti.type_ != N) {
+        return apply<N + 1>(idx, func);
+      }
+    }
+    assert(ti.type_ == N);
+    return func(data_.get_nth_const<N>()[ti.index_]);
+  }
 
   template <class T>
   ONIKA_HOST_DEVICE_FUNC inline T& get_typed_driver(const int idx) const {

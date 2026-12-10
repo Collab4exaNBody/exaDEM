@@ -48,24 +48,19 @@ struct CountDriverInteractionsFunc {
     const auto* __restrict__ rz = cell[field::rz];
     const auto* __restrict__ quat = cell[field::orient];
     for (size_t drvs_idx = 0; drvs_idx < drvs_.nb_drivers_; drvs_idx++) {
-      DRIVER_TYPE drv_type = drvs_.type_index_[drvs_idx].type_;
-      if (drv_type == DRIVER_TYPE::CYLINDER) {
-        item.pair_.type_ = InteractionTypeId::VertexCylinder;
-        Cylinder& driver = drvs_.get_typed_driver<Cylinder>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::SURFACE) {
-        item.pair_.type_ = InteractionTypeId::VertexSurface;
-        Surface& driver = drvs_.get_typed_driver<Surface>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::BALL) {
-        item.pair_.type_ = InteractionTypeId::VertexBall;
-        Ball& driver = drvs_.get_typed_driver<Ball>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::RSHAPE) {
-        RShapeDriver& driver = drvs_.get_typed_driver<RShapeDriver>(drvs_idx);
-        add_driver_interaction(driver, cell_id, func, item, n_particles, rcut_inc_, t, id, rx, ry, rz, vertex_cell, h,
-                               quat, shps_.data());
+      if (drvs_.type_index_[drvs_idx].type_ == DRIVER_TYPE::UNDEFINED) {
+        continue;
       }
+      drvs_.apply(drvs_idx, [&](auto& driver) {
+        using DriverT = std::decay_t<decltype(driver)>;
+        if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+          add_driver_interaction(driver, cell_id, func, item, n_particles, rcut_inc_, t, id, rx, ry, rz, vertex_cell, h,
+                                 quat, shps_.data());
+        } else {
+          item.pair_.type_ = InteractionTypeId::vertex_driver(get_type<DriverT>());
+          add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
+        }
+      });
     }
     auto& res = cell_storage_accessor_.size_[idx];
     for (int typeID = get_first_id<InteractionType::ParticleDriver>();
@@ -130,25 +125,20 @@ struct ClassifyDriverInteractionsFunc {
     const auto* __restrict__ rz = cell[field::rz];
     const auto* __restrict__ quat = cell[field::orient];
     for (size_t drvs_idx = 0; drvs_idx < drvs_.nb_drivers_; drvs_idx++) {
-      DRIVER_TYPE drv_type = drvs_.type_index_[drvs_idx].type_;
       pd.id_ = drvs_idx;  // we store the driver idx
-      if (drv_type == DRIVER_TYPE::CYLINDER) {
-        item.pair_.type_ = InteractionTypeId::VertexCylinder;
-        Cylinder& driver = drvs_.get_typed_driver<Cylinder>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::SURFACE) {
-        item.pair_.type_ = InteractionTypeId::VertexSurface;
-        Surface& driver = drvs_.get_typed_driver<Surface>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::BALL) {
-        item.pair_.type_ = InteractionTypeId::VertexBall;
-        Ball& driver = drvs_.get_typed_driver<Ball>(drvs_idx);
-        add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
-      } else if (drv_type == DRIVER_TYPE::RSHAPE) {
-        RShapeDriver& driver = drvs_.get_typed_driver<RShapeDriver>(drvs_idx);
-        add_driver_interaction(driver, cell_id, func, item, n_particles, rcut_inc_, t, id, rx, ry, rz, vertex_cell, h,
-                               quat, shps_.data());
+      if (drvs_.type_index_[drvs_idx].type_ == DRIVER_TYPE::UNDEFINED) {
+        continue;
       }
+      drvs_.apply(drvs_idx, [&](auto& driver) {
+        using DriverT = std::decay_t<decltype(driver)>;
+        if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+          add_driver_interaction(driver, cell_id, func, item, n_particles, rcut_inc_, t, id, rx, ry, rz, vertex_cell, h,
+                                 quat, shps_.data());
+        } else {
+          item.pair_.type_ = InteractionTypeId::vertex_driver(get_type<DriverT>());
+          add_driver_interaction(driver, func, item, n_particles, rcut_inc_, t, id, vertex_cell, h, shps_.data());
+        }
+      });
     }
   }
 };

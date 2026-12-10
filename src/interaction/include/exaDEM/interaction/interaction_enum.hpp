@@ -46,6 +46,8 @@ struct InteractionTypeId {
   static constexpr int FirstIdDriver = VertexCylinder;
   static constexpr int LastIdDriver = FaceRshapeDriverVertex;
   static constexpr int NTypesParticleDriver = LastIdDriver - FirstIdDriver + 1;
+  // Vertex vs Cylinder/Surface/Ball, indexed like DRIVER_TYPE (CYLINDER = 0, SURFACE = 1, BALL = 2)
+  static constexpr int vertex_driver(int driver_type) { return VertexCylinder + driver_type; }
 
   // fragmentation
   static constexpr int NTypesStickecParticles = 1;

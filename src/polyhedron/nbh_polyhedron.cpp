@@ -202,27 +202,20 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
           pd.p_ = -1;
           for (size_t drvs_idx = 0; drvs_idx < drvs.get_size(); drvs_idx++) {
             pd.id_ = drvs_idx;  // we store the driver idx
-            if (drvs.type(drvs_idx) == DRIVER_TYPE::CYLINDER) {
-              item.pair_.type_ = InteractionTypeId::VertexCylinder;
-              Cylinder& driver = drvs.get_typed_driver<Cylinder>(drvs_idx);
-              add_driver_interaction(driver, add_contact, item, n_particles, rVerlet, t_a, id_a, vertex_cell_a, h_a,
-                                     shps.data());
-            } else if (drvs.type(drvs_idx) == DRIVER_TYPE::SURFACE) {
-              item.pair_.type_ = InteractionTypeId::VertexSurface;
-              Surface& driver = drvs.get_typed_driver<Surface>(drvs_idx);
-              add_driver_interaction(driver, add_contact, item, n_particles, rVerlet, t_a, id_a, vertex_cell_a, h_a,
-                                     shps.data());
-            } else if (drvs.type(drvs_idx) == DRIVER_TYPE::BALL) {
-              item.pair_.type_ = InteractionTypeId::VertexBall;
-              Ball& driver = drvs.get_typed_driver<Ball>(drvs_idx);
-              add_driver_interaction(driver, add_contact, item, n_particles, rVerlet, t_a, id_a, vertex_cell_a, h_a,
-                                     shps.data());
-            } else if (drvs.type(drvs_idx) == DRIVER_TYPE::RSHAPE) {
-              RShapeDriver& driver = drvs.get_typed_driver<RShapeDriver>(drvs_idx);
-              // driver.grid_indexes_summary();
-              add_driver_interaction(driver, cell_a, add_contact, item, n_particles, rVerlet, t_a, id_a, rx_a, ry_a,
-                                     rz_a, vertex_cell_a, h_a, orient_a, shps.data());
+            if (drvs.type(drvs_idx) == DRIVER_TYPE::UNDEFINED) {
+              continue;
             }
+            drvs.apply(drvs_idx, [&](auto& driver) {
+              using DriverT = std::decay_t<decltype(driver)>;
+              if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+                add_driver_interaction(driver, cell_a, add_contact, item, n_particles, rVerlet, t_a, id_a, rx_a, ry_a,
+                                       rz_a, vertex_cell_a, h_a, orient_a, shps.data());
+              } else {
+                item.pair_.type_ = InteractionTypeId::vertex_driver(get_type<DriverT>());
+                add_driver_interaction(driver, add_contact, item, n_particles, rVerlet, t_a, id_a, vertex_cell_a, h_a,
+                                       shps.data());
+              }
+            });
           }
         }
 

@@ -25,40 +25,29 @@ under the License.
 
 namespace exaDEM {
 
+// One block per driver type, the threads of a block loop over the drivers of that type.
 template <typename FuncT>
 struct ComputeDriversFunc {
-  Cylinder* __restrict__ cylinders_;
-  size_t cylinders_size_;
-  Surface* __restrict__ surfaces_;
-  size_t surfaces_size_;
-  Ball* __restrict__ balls_;
-  size_t balls_size_;
-  RShapeDriver* __restrict__ rshapes_;
-  size_t rshapes_size_;
+  DriversGPUAccessor drvs_;
   FuncT func_;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(long block_idx) const {
-    if (block_idx == DRIVER_TYPE::CYLINDER) {
-      ONIKA_CU_BLOCK_SIMD_FOR(size_t, i, 0, cylinders_size_) { func_(cylinders_[i]); }
-    } else if (block_idx == DRIVER_TYPE::SURFACE) {
-      ONIKA_CU_BLOCK_SIMD_FOR(size_t, i, 0, surfaces_size_) { func_(surfaces_[i]); }
-    } else if (block_idx == DRIVER_TYPE::BALL) {
-      ONIKA_CU_BLOCK_SIMD_FOR(size_t, i, 0, balls_size_) { func_(balls_[i]); }
-    } else if (block_idx == DRIVER_TYPE::RSHAPE) {
-      ONIKA_CU_BLOCK_SIMD_FOR(size_t, i, 0, rshapes_size_) { func_(rshapes_[i]); }
+  template <size_t N = 0>
+  ONIKA_HOST_DEVICE_FUNC inline void apply_type(long block_idx) const {
+    if (block_idx == N) {
+      auto* __restrict__ drivers = drvs_.data_.get_nth_const<N>();
+      const size_t n = drvs_.data_size_.get_nth_const<N>();
+      ONIKA_CU_BLOCK_SIMD_FOR(size_t, i, 0, n) { func_(drivers[i]); }
+    } else if constexpr (N + 1 < DRIVER_TYPE_SIZE) {
+      apply_type<N + 1>(block_idx);
     }
   }
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(long block_idx) const { apply_type(block_idx); }
 };
 
 template <class FuncT>
 inline void compute_drivers(Drivers& drivers, FuncT& func, onika::parallel::ParallelExecutionContext* exec_ctx) {
-  auto& cylinders = drivers.data_.get_nth<DRIVER_TYPE::CYLINDER>();
-  auto& surfaces = drivers.data_.get_nth<DRIVER_TYPE::SURFACE>();
-  auto& balls = drivers.data_.get_nth<DRIVER_TYPE::BALL>();
-  auto& rshapes = drivers.data_.get_nth<DRIVER_TYPE::RSHAPE>();
-  ComputeDriversFunc<FuncT> wrapper{cylinders.data(), cylinders.size(), surfaces.data(),
-                                    surfaces.size(),  balls.data(),     balls.size(),
-                                    rshapes.data(),   rshapes.size(),   func};
+  ComputeDriversFunc<FuncT> wrapper{DriversGPUAccessor(drivers), func};
   onika::parallel::block_parallel_for(DRIVER_TYPE_SIZE, wrapper, exec_ctx, onika::parallel::BlockParallelForOptions{});
 }
 }  // namespace exaDEM
