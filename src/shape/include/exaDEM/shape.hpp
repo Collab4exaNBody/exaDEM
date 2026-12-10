@@ -27,7 +27,6 @@ under the License.
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <exaDEM/basic_types.hpp>
 #include <exaDEM/color_log.hpp>
 #include <fstream>

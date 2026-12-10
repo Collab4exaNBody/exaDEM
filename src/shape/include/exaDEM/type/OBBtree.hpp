@@ -20,8 +20,7 @@
 #include <onika/math/quaternion_operators.h>
 
 #include <algorithm>  // for std::sort
-#include <cmath>
-#include <utility>  // for std::pair
+#include <utility>    // for std::pair
 #include <vector>
 
 #include "OBB.hpp"

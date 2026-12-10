@@ -28,7 +28,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 #include <onika/parallel/parallel_for.h>
 
-#include <cassert>
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/interaction_list_layout.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_cell_data.hpp>

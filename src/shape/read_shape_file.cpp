@@ -27,7 +27,6 @@ under the License.
 
 #include <exaDEM/shape_reader.hpp>
 #include <exaDEM/shapes.hpp>
-#include <iomanip>
 #include <vector>
 
 namespace exaDEM {

@@ -19,7 +19,6 @@ under the License.
 
 #include <exanb/compute/reduce_cell_particles.h>
 #include <onika/cuda/cuda.h>
-#include <onika/cuda/cuda_error.h>
 #include <onika/cuda/device_storage.h>
 #include <onika/parallel/block_parallel_for.h>
 #include <onika/parallel/parallel_execution_context.h>

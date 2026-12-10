@@ -25,7 +25,6 @@ under the License.
 #include <exanb/core/parallel_grid_algorithm.h>
 
 #include <exaDEM/drivers.hpp>
-#include <memory>
 
 namespace exaDEM {
 using namespace exanb;

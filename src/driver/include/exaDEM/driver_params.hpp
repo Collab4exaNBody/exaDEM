@@ -21,13 +21,10 @@ under the License.
 
 #include <onika/physics/units.h>
 
-#include <chrono>
-#include <climits>
 #include <exaDEM/color_log.hpp>
 #include <exaDEM/expr.hpp>
 #include <exaDEM/motion_type.hpp>
 #include <exaDEM/normalize.hpp>
-#include <thread>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {

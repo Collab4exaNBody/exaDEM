@@ -24,8 +24,6 @@ under the License.
 #include <exanb/core/grid.h>
 #include <exanb/compute/compute_cell_particles.h>
 #include <exanb/grid_cell_particles/particle_region.h>
-#include <memory>
-#include <random>
 #include <exaDEM/shapes.hpp>
 
 namespace exaDEM {
