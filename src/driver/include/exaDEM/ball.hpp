@@ -242,7 +242,7 @@ struct Ball {
    */
   inline void push_f_v(const Driver_params& motion, const double dt) {
     if (is_force_motion(motion_type_)) {
-      fields_.vel_ = fields_.acc_ * dt;
+      fields_.vel_ += fields_.acc_ * dt;
     }
 
     if (motion_type_ == LINEAR_MOTION) {

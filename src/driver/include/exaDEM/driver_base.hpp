@@ -95,8 +95,8 @@ inline DRIVER_TYPE get_type(std::string driver_name) {
     case str2int("RSHAPE"):
       return DRIVER_TYPE::RSHAPE;
     default:
-      std::cout << "error, no driver " << driver_name << " found" << std::endl;
-      std::cout << "Use: CYLINDER, SURFACE, or BALL" << std::endl;
+      color_log::error("get_type", "No driver " + driver_name + " found. Use: CYLINDER, SURFACE, BALL or RSHAPE.",
+                       false);
       std::abort();
   }
 }
