@@ -444,7 +444,7 @@ struct RShapeDriver {
       stream << ", surface: " << fields_.surface_;
     }
     if (fields_.drive_by_mom_) {
-      stream << ", moment: " << fields_.applied_mom_ << ", inertia: " << fields_.inertia_;
+      stream << ", moment: [" << fields_.applied_mom_ << "], inertia: [" << fields_.inertia_ << "]";
     }
     stream << ", quat: [" << fields_.quat_.w << "," << fields_.quat_.x << "," << fields_.quat_.y << ","
            << fields_.quat_.z << "]";
@@ -478,7 +478,7 @@ struct RShapeDriver {
       stream << ", surface: " << fields_.surface_;
     }
     if (fields_.drive_by_mom_) {
-      stream << ", moment: " << fields_.applied_mom_ << ", inertia: " << fields_.inertia_;
+      stream << ", moment: [" << fields_.applied_mom_ << "], inertia: [" << fields_.inertia_ << "]";
     }
     stream << ", quat: [" << fields_.quat_.w << "," << fields_.quat_.x << "," << fields_.quat_.y << ","
            << fields_.quat_.z << "]";
