@@ -64,7 +64,7 @@ compute_force:
      viscosity: 10.0
      hydro_factor: 1.0
      seed: 2026
-  - contact_sphere:                     # sphères dures sans frottement ni cohésion
+  - contact_sphere:
      config: { kn: 40000, kt: 0.0, kr: 0.0, mu: 0.0, damp_rate: 0.1}
      config_driver: { kn: 40000, kt: 0.0, kr: 0.0, mu: 0.0, damp_rate: 0.1}
 
