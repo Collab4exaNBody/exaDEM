@@ -256,7 +256,7 @@ struct ContactLawDriverFunc {
 
       // only forces now
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
     } else {
       item.reset();
@@ -351,11 +351,11 @@ struct ContactLawRShapeDriverFunc {
 
       // only forces now
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
       if (driver.need_moment()) {
-        EXADEM_CU_ATOMIC_ADD(driver.moment(),
-                             compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
+        EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                 compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
       }
     } else {
       item.reset();

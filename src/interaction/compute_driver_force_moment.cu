@@ -48,10 +48,10 @@ struct ComputeForceMomentDriverFunc {
     // Compute force + moment contribution from this interaction and add to driver (negative sign for Newton's 3rd law)
     // Thread-safe addition of normal + tangential forces to the driver
     const exanb::Vec3d f = fn[i] + ft[i];  // Total force from this interaction
-    EXADEM_CU_ATOMIC_ADD(forces[id], -f);
+    EXADEM_CU_ADD_AGGREGATED(forces[id], -f);
     const exanb::Vec3d Cd = (cp[i] - centers[id]);
     const exanb::Vec3d mom = exanb::cross(Cd, -f) + -I[exaDEM::attr::moment];
-    EXADEM_CU_ATOMIC_ADD(moments[id], mom);
+    EXADEM_CU_ADD_AGGREGATED(moments[id], mom);
   }
 };
 
