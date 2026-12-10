@@ -8,7 +8,6 @@
 
 namespace exaDEM {
 
-// ---- générateur aléatoire sans état : HORS de la struct ----
 ONIKA_HOST_DEVICE_FUNC inline uint64_t brownian_mix64(uint64_t x) {
   x += 0x9E3779B97F4A7C15ULL;
   x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
