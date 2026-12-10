@@ -27,7 +27,6 @@ under the License.
 #include <exaDEM/driver_base.hpp>
 #include <exaDEM/rshape.hpp>
 #include <exaDEM/surface.hpp>
-#include <exaDEM/undefined_driver.hpp>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -196,10 +195,9 @@ struct Drivers {
    * @param idx The index of the driver.
    * @return The type of the driver at the specified index.
    */
-  ONIKA_HOST_DEVICE_FUNC
-  inline DRIVER_TYPE type(size_t idx) {
-    assert(idx < type_index_.size());
-    return type_index_[idx].type_;
+  inline DRIVER_TYPE type(size_t idx) const {
+    assert(idx < type_index_cpu_.size());
+    return type_index_cpu_[idx].type_;
   }
 
   /**
