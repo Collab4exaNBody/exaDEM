@@ -49,7 +49,6 @@ class BrownianForce : public OperatorNode {
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
   ADD_SLOT(double, dt, INPUT, REQUIRED, DocString{"time step"});
   ADD_SLOT(long, timestep, INPUT, REQUIRED, DocString{"iteration number"});
-  // paramètres lus dans le .msp
   ADD_SLOT(double, kT, INPUT, REQUIRED, DocString{"thermal energy k_B T"});
   ADD_SLOT(double, viscosity, INPUT, REQUIRED, DocString{"fluid viscosity eta"});
   ADD_SLOT(long, seed, INPUT, 12345, DocString{"random seed"});
