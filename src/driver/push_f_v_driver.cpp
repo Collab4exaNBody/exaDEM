@@ -41,7 +41,8 @@ class PushAccelToVelocityDriver : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-          This operator updates driver centers using their velocities. Not that accelerations are not used.
+          This operator updates driver velocities from their accelerations (or from the imposed motion),
+          according to their motion type.
 
           Parameter:
             - dt_scale [double]: apply a scale factor.

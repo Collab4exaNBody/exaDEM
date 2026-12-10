@@ -36,6 +36,17 @@ under the License.
 
 namespace exaDEM {
 namespace driver_detail {
+template <class TupleT, template <class> class WrapT>
+struct FlatTupleOf;
+template <class... T, template <class> class WrapT>
+struct FlatTupleOf<std::tuple<T...>, WrapT> {
+  using type = onika::FlatTuple<WrapT<T>...>;
+};
+template <class T>
+using RestrictPtr = T* __restrict__;
+template <class T>
+using SizeOf = size_t;
+
 // Calls func(driver, motion) if the functor accepts the motion parameters, func(driver) otherwise.
 template <class FuncT, class DriverT, class MotionT>
 inline decltype(auto) invoke(FuncT& func, DriverT& driver, MotionT& motion) {
@@ -65,7 +76,7 @@ struct Drivers {
   std::vector<DriverTypeAndIndex> type_index_cpu_; /**< Vector storing the types of drivers. */
   // vector_t<Driver_params> motion_; /**< Vector storing the motion drivers parameters. */
   std::vector<Driver_params> motion_; /**< Vector storing the motion data drivers. */
-  onika::FlatTuple<vector_t<Cylinder>, vector_t<Surface>, vector_t<Ball>, vector_t<RShapeDriver>> data_;
+  typename driver_detail::FlatTupleOf<DriverTypes, vector_t>::type data_; /**< One vector per driver type. */
 
   /**
    * @brief Get the size of the Drivers collection.
@@ -157,10 +168,10 @@ struct Drivers {
     static_assert(t != DRIVER_TYPE::UNDEFINED);
     const int size = type_index_.size();
     if (idx < size) {  // reallocation
-      DRIVER_TYPE current_type = type(idx);
-      if (current_type != DRIVER_TYPE::UNDEFINED) {
-        exanb::lout << "You are currently removing a driver at index " << idx << std::endl;
-        Driver.print();
+      if (type(idx) != DRIVER_TYPE::UNDEFINED) {
+        exanb::lout << "You are currently replacing the driver at index " << idx << ":" << std::endl;
+        apply(idx, [](const auto& drv) { drv.print(); });
+        remove_driver(idx);
       }
     } else {  // allocate
       type_index_.resize(idx + 1);
@@ -174,6 +185,28 @@ struct Drivers {
     type_index_cpu_[idx].index_ = driver_vec.size();
     driver_vec.push_back(Driver);
     motion_[idx] = motion;
+  }
+
+  /**
+   * @brief Removes the driver idx from its type vector (the slot idx becomes UNDEFINED).
+   */
+  inline void remove_driver(const int idx) {
+    const DriverTypeAndIndex removed = type_index_cpu_[idx];
+    if (removed.type_ == DRIVER_TYPE::UNDEFINED) {
+      return;
+    }
+    [&]<size_t... N>(std::index_sequence<N...>) {
+      ((removed.type_ == N ? (void)data_.get_nth<N>().erase(data_.get_nth<N>().begin() + removed.index_) : void()),
+       ...);
+    }(std::make_index_sequence<DRIVER_TYPE_SIZE>{});
+    for (size_t i = 0; i < type_index_cpu_.size(); i++) {
+      if (type_index_cpu_[i].type_ == removed.type_ && type_index_cpu_[i].index_ > removed.index_) {
+        type_index_cpu_[i].index_--;
+        type_index_[i].index_--;
+      }
+    }
+    type_index_cpu_[idx] = DriverTypeAndIndex{};
+    type_index_[idx] = DriverTypeAndIndex{};
   }
 
   /**
@@ -391,24 +424,22 @@ struct Drivers {
 };
 
 // read only proxy for drivers list
-static_assert(DRIVER_TYPE_SIZE == 4, "DriversGPUAccessor lists the driver types explicitly");
 struct DriversGPUAccessor {
   size_t nb_drivers_ = 0;
   Drivers::DriverTypeAndIndex* const __restrict__ type_index_ = nullptr;
-  onika::FlatTuple<Cylinder* __restrict__, Surface* __restrict__, Ball* __restrict__, RShapeDriver* __restrict__>
-      data_ = {nullptr, nullptr, nullptr, nullptr};
-  onika::FlatTuple<size_t, size_t, size_t, size_t> data_size_ = {0, 0, 0, 0};
+  typename driver_detail::FlatTupleOf<DriverTypes, driver_detail::RestrictPtr>::type data_ = {};
+  typename driver_detail::FlatTupleOf<DriverTypes, driver_detail::SizeOf>::type data_size_ = {};
 
   DriversGPUAccessor() = default;
   DriversGPUAccessor(const DriversGPUAccessor&) = default;
   DriversGPUAccessor(DriversGPUAccessor&&) = default;
   inline DriversGPUAccessor(Drivers& drvs)
-      : nb_drivers_(drvs.type_index_.size()),
-        type_index_(drvs.type_index_.data()),
-        data_({drvs.data_.get_nth<0>().data(), drvs.data_.get_nth<1>().data(), drvs.data_.get_nth<2>().data(),
-               drvs.data_.get_nth<3>().data()}),
-        data_size_({drvs.data_.get_nth<0>().size(), drvs.data_.get_nth<1>().size(), drvs.data_.get_nth<2>().size(),
-                    drvs.data_.get_nth<3>().size()}) {}
+      : nb_drivers_(drvs.type_index_.size()), type_index_(drvs.type_index_.data()) {
+    [&]<size_t... N>(std::index_sequence<N...>) {
+      ((data_.get_nth<N>() = drvs.data_.get_nth<N>().data(), data_size_.get_nth<N>() = drvs.data_.get_nth<N>().size()),
+       ...);
+    }(std::make_index_sequence<DRIVER_TYPE_SIZE>{});
+  }
 
   /**
    * @brief Calls func(driver) on the driver idx with its concrete type. idx must be a defined driver.

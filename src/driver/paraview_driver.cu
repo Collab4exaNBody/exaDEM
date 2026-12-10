@@ -66,7 +66,8 @@ class ParaviewDriver : public OperatorNode {
         using DriverT = std::decay_t<decltype(drv)>;
         if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
           if (static_cast<int>(id % mpi_size) == mpi_rank) {
-            drv.shp_.write_move_paraview(path, *timestep, drv.fields_.center_, drv.fields_.quat_);
+            drv.shp_.write_move_paraview(path, *timestep, drv.fields_.center_, drv.fields_.quat_,
+                                         drv.shp_.name_ + "_" + std::to_string(idx));
           }
         } else if (mpi_rank == 0) {
           if constexpr (std::is_same_v<DriverT, Ball>) {

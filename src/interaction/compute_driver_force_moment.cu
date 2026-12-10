@@ -149,8 +149,6 @@ class ComputeForceMomentDriverOp : public OperatorNode {
         }
       }
 
-      ONIKA_CU_DEVICE_SYNCHRONIZE();
-
       if (drvs.get_size() > 0) {
         std::vector<double> pack(drvs.get_size() * 6);
         for (size_t i = 0; i < drvs.get_size(); i++) {
