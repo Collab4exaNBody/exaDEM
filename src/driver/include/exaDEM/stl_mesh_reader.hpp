@@ -21,7 +21,6 @@ under the License.
 #include <onika/math/basic_types.h>
 
 #include <exaDEM/face.hpp>
-#include <sstream>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {

@@ -18,7 +18,6 @@ under the License.
 */
 #pragma once
 #include <onika/math/basic_types.h>
-#include <string.h>
 #include <tuple>
 #include <exaDEM/driver_params.hpp>
 #include <exaDEM/basic_type.hpp>

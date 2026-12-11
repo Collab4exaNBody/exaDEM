@@ -20,7 +20,6 @@ under the License.
 #include <exanb/compute/compute_cell_particles.h>
 #include <onika/math/basic_types.h>
 
-#include <cassert>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {

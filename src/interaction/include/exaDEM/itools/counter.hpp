@@ -21,7 +21,6 @@
 #include <exanb/core/grid_particle_field_accessor.h>
 #include <exanb/core/parallel_grid_algorithm.h>
 #include <onika/cuda/cuda.h>
-#include <onika/cuda/cuda_error.h>
 #include <onika/cuda/device_storage.h>
 #include <onika/parallel/block_parallel_for.h>
 #include <onika/parallel/parallel_execution_context.h>
