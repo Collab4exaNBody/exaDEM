@@ -20,6 +20,7 @@ under the License.
 
 #include <exaDEM/shape.hpp>
 #include <exaDEM/stl_mesh_reader.hpp>
+#include <algorithm>
 #include <vector>
 #include <exaDEM/basic_type.hpp>
 
@@ -34,7 +35,6 @@ namespace exaDEM {
 inline shape build_shape(STLMeshReader& mesh, std::string name) {
   shape shp;
   const int n_faces = mesh.data_.size();
-  std::vector<int> idx;
   auto& shp_v = shp.vertices_;
   auto& shp_e = shp.edges_;
   auto& shp_f = shp.faces_;
@@ -55,9 +55,9 @@ inline shape build_shape(STLMeshReader& mesh, std::string name) {
       v.insert(std::end(v), std::begin(face.vertices_), std::end(face.vertices_));
     }
 
-    auto last = std::unique(v.begin(), v.end());
-    v.erase(last, v.end());
+    // std::unique only removes consecutive duplicates: sort first
     std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
 
 #pragma omp critical
     {
@@ -65,11 +65,8 @@ inline shape build_shape(STLMeshReader& mesh, std::string name) {
     }
   }
 
-  {
-    auto last = std::unique(shp_v.begin(), shp_v.end());
-    shp_v.erase(last, shp_v.end());
-    std::sort(shp_v.begin(), shp_v.end());
-  }
+  std::sort(shp_v.begin(), shp_v.end());
+  shp_v.erase(std::unique(shp_v.begin(), shp_v.end()), shp_v.end());
 
 #pragma omp parallel
   {
@@ -96,7 +93,7 @@ inline shape build_shape(STLMeshReader& mesh, std::string name) {
           second = idxs[0];
         else
           second = idxs[idx + 1];
-        edges.push_back({idxs[idx], second});
+        edges.push_back(std::minmax(idxs[idx], second));  // an edge shared by two faces is stored once
       }
     }
 #pragma omp critical
@@ -110,8 +107,8 @@ inline shape build_shape(STLMeshReader& mesh, std::string name) {
   }
 
   {
-    auto last = std::unique(tmp_e.begin(), tmp_e.end());
-    tmp_e.erase(last, tmp_e.end());
+    std::sort(tmp_e.begin(), tmp_e.end());
+    tmp_e.erase(std::unique(tmp_e.begin(), tmp_e.end()), tmp_e.end());
     shp_e.resize(tmp_e.size() * 2);
 #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < tmp_e.size(); i++) {

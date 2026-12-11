@@ -27,9 +27,11 @@ under the License.
 #include "driver_test.hpp"
 
 #include <exaDEM/shape_detection.hpp>
+#include <exaDEM/stl_mesh_to_driver.hpp>
 
 #include <filesystem>
 #include <map>
+#include <set>
 #include <utility>
 
 using namespace exaDEM;
@@ -476,6 +478,26 @@ UNIT_TEST(drivers_container) {
   CHECK(drvs.get_typed_driver<RShapeDriver>(0).shp_.get_number_of_faces() == 4);
   DriversGPUAccessor acc(drvs);
   CHECK(int(acc.get_typed_driver<RShapeDriver>(0).vertices_.size()) == 9);
+}
+
+UNIT_TEST(build_shape_from_stl_merges_shared_vertices_and_edges) {
+  // tetrahedron given as 4 independent triangles (STL): 12 vertices and 12 edges before merging
+  const Vec3d a{0, 0, 0}, b{1, 0, 0}, c{0, 1, 0}, d{0, 0, 1};
+  const std::vector<std::vector<Vec3d>> triangles = {{a, c, b}, {a, b, d}, {a, d, c}, {b, c, d}};
+  STLMeshReader mesh;
+  for (auto tri : triangles) {
+    Face face(tri);
+    mesh.add_face(face);
+  }
+  const shape shp = build_shape(mesh, "tetra");
+  CHECK(shp.get_number_of_vertices() == 4);
+  CHECK(shp.get_number_of_edges() == 6);
+  CHECK(shp.get_number_of_faces() == 4);
+  std::set<std::pair<int, int>> edges;
+  for (int e = 0; e < shp.get_number_of_edges(); e++) {
+    edges.insert(shp.get_edge(e));
+  }
+  CHECK(edges.size() == 6);  // no duplicate edge
 }
 
 UNIT_TEST_MAIN()
