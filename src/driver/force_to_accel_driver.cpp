@@ -45,11 +45,6 @@ struct ForceToAccelDriverFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<ForceToAccelDriverFunc> {
-  static constexpr bool use_motion = true;
-};
-
 struct GatherForcesMomentDriverFunc {
   inline std::tuple<bool, Vec3d, Vec3d> operator()(Ball& arg, const Driver_params& motion) {
     if (is_compressive(arg.motion_type_) || is_force_motion(arg.motion_type_)) {
@@ -77,11 +72,6 @@ struct GatherForcesMomentDriverFunc {
     }
     return {false, {0, 0, 0}, {0, 0, 0}};
   }
-};
-
-template <>
-struct ApplyDriverFunctorTraits<GatherForcesMomentDriverFunc> {
-  static constexpr bool use_motion = true;
 };
 
 struct SetForcesMomentDriverFunc {

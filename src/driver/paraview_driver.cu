@@ -58,21 +58,22 @@ class ParaviewDriver : public OperatorNode {
     std::vector<info_surface> surfaces;
     std::vector<info_cylinder> cylinders;
     for (size_t id = mpi_rank; id < drivers->get_size(); id += mpi_size) {
-      if (drivers->type(id) == DRIVER_TYPE::BALL) {
-        exaDEM::Ball& ball = drivers->get_typed_driver<exaDEM::Ball>(id);
-        balls.push_back({static_cast<int>(id), ball.fields_.center_, ball.fields_.radius_, ball.fields_.vel_});
-      } else if (drivers->type(id) == DRIVER_TYPE::SURFACE) {
-        exaDEM::Surface& surface = drivers->get_typed_driver<exaDEM::Surface>(id);
-        surfaces.push_back(
-            {static_cast<int>(id), surface.fields_.normal_, surface.fields_.offset_, surface.fields_.vel_});
-      } else if (drivers->type(id) == DRIVER_TYPE::CYLINDER) {
-        exaDEM::Cylinder& cylinder = drivers->get_typed_driver<exaDEM::Cylinder>(id);
-        cylinders.push_back(
-            {static_cast<int>(id), cylinder.fields_.center_, cylinder.compute_normal(), cylinder.fields_.radius_});
-      } else if (drivers->type(id) == DRIVER_TYPE::RSHAPE) {
-        exaDEM::RShapeDriver& mesh = drivers->get_typed_driver<exaDEM::RShapeDriver>(id);
-        mesh.shp_.write_move_paraview(path, *timestep, mesh.fields_.center_, mesh.fields_.quat_);
+      if (drivers->type(id) == DRIVER_TYPE::UNDEFINED) {
+        continue;
       }
+      const int idx = static_cast<int>(id);
+      drivers->apply(idx, [&](auto& drv) {
+        using DriverT = std::decay_t<decltype(drv)>;
+        if constexpr (std::is_same_v<DriverT, Ball>) {
+          balls.push_back({idx, drv.fields_.center_, drv.fields_.radius_, drv.fields_.vel_});
+        } else if constexpr (std::is_same_v<DriverT, Surface>) {
+          surfaces.push_back({idx, drv.fields_.normal_, drv.fields_.offset_, drv.fields_.vel_});
+        } else if constexpr (std::is_same_v<DriverT, Cylinder>) {
+          cylinders.push_back({idx, drv.fields_.center_, drv.compute_normal(), drv.fields_.radius_});
+        } else if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+          drv.shp_.write_move_paraview(path, *timestep, drv.fields_.center_, drv.fields_.quat_);
+        }
+      });
     }
 
     if (balls.size() > 0) {

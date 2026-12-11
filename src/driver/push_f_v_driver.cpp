@@ -33,11 +33,6 @@ struct PushForceVeloctyDriverFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<PushForceVeloctyDriverFunc> {
-  static constexpr bool use_motion = true;
-};
-
 class PushAccelToVelocityDriver : public OperatorNode {
   ADD_SLOT(Drivers, drivers, INPUT_OUTPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(double, dt, INPUT, REQUIRED, DocString{"dt is the time increment of the timeloop"});

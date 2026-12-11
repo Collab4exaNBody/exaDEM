@@ -25,6 +25,10 @@ under the License.
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
+static_assert(InteractionTypeId::vertex_driver(DRIVER_TYPE::CYLINDER) == InteractionTypeId::VertexCylinder);
+static_assert(InteractionTypeId::vertex_driver(DRIVER_TYPE::SURFACE) == InteractionTypeId::VertexSurface);
+static_assert(InteractionTypeId::vertex_driver(DRIVER_TYPE::BALL) == InteractionTypeId::VertexBall);
+
 /**
  * @brief Add interactions between particles and a driver defined by an RShape driver.
  *
