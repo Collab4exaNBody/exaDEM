@@ -68,21 +68,20 @@ class ReadShapeFileOperator : public OperatorNode {
 					- read_shape_file:
 						 filename: shapes.shp
 						 rename:       [ PolyRSize2, OctahedronSize2]
-						 scale_facton: [        2.0,             2.0]
+						 scale_factor: [        2.0,             2.0]
     	    			)EOF";
   }
 
   inline void execute() override final {
     auto& ptm = *particle_type_map;
     lout << "Read file= " << *filename << std::endl;
-    const bool BigShape = false;  // do not remove it
-    std::vector<shape> list_of_shapes = exaDEM::read_shps(*filename, BigShape, *vtk);
+    std::vector<shape> list_of_shapes = exaDEM::read_shps(*filename, *vtk);
     if (rename.has_value()) {
-      std::vector<std::string> names = *rename;
+      const std::vector<std::string>& names = *rename;
       if (list_of_shapes.size() != names.size()) {
         color_log::error("read_shape_file", "The vector size 'rename' should have " +
-                                                std::to_string(list_of_shapes.size()) + " + elements and not " +
-                                                std::to_string(names.size()) + "elements");
+                                                std::to_string(list_of_shapes.size()) + " elements and not " +
+                                                std::to_string(names.size()) + " elements");
       }
 
       for (size_t sid = 0; sid < list_of_shapes.size(); sid++) {
@@ -97,17 +96,16 @@ class ReadShapeFileOperator : public OperatorNode {
                            "properties could be wrong.");
       }
 
-      std::vector<double> scales = *scale_factor;
+      const std::vector<double>& scales = *scale_factor;
 
       if (list_of_shapes.size() != scales.size()) {
         color_log::error("read_shape_file", "The vector size 'scale_factor' should have " +
-                                                std::to_string(list_of_shapes.size()) + " + elements and not " +
-                                                std::to_string(scales.size()) + "elements");
+                                                std::to_string(list_of_shapes.size()) + " elements and not " +
+                                                std::to_string(scales.size()) + " elements");
       }
 
-      const bool rescale_minskowki_radius = *rescale_minkowski;
       for (size_t sid = 0; sid < list_of_shapes.size(); sid++) {
-        list_of_shapes[sid].rescale(scales[sid], rescale_minskowki_radius);
+        list_of_shapes[sid].rescale(scales[sid], *rescale_minkowski);
       }
     }
 

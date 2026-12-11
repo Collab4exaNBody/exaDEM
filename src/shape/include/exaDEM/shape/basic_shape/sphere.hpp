@@ -29,7 +29,7 @@ namespace basic_shape {
  * @param name Shape name.
  * @param minkowski Minkowski radius
  */
-shape create_sphere(std::string name, double minkowski) {
+inline shape create_sphere(const std::string& name, double minkowski) {
   // rename
   const double r = minkowski;
   const double pi = M_PI;
@@ -45,9 +45,7 @@ shape create_sphere(std::string name, double minkowski) {
 
   shp.add_vertex({0., 0., 0.});  // v0
 
-  shp.obb_ = build_obb_from_shape(shp);
-  shp.pre_compute_obb_edges(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-  shp.pre_compute_obb_faces(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
+  shp.finalize();
   return shp;
 }
 }  // namespace basic_shape

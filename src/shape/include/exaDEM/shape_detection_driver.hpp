@@ -19,73 +19,38 @@ under the License.
 #pragma once
 
 #include <onika/math/basic_types.h>
-#include <onika/math/basic_types_operators.h>
 
-#include <exaDEM/drivers.hpp>
 #include <exaDEM/shape.hpp>
-#include <exaDEM/shape_detection.hpp>
-#include <exaDEM/shape_prepro.hpp>
 #include <exaDEM/basic_type.hpp>
 
+#include <tuple>
+
 namespace exaDEM {
-// -> First Filters
-template <typename Driver>
-struct filter_driver {
-  Driver& driver;
-  template <typename... Args>
-  ONIKA_HOST_DEVICE_FUNC inline bool operator()(Args&&... args) {
-    return driver.filter(std::forward<Args>(args)...);
-  }
-};
-
-// API
-template <typename Driver>
-ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_driver(Driver& driver, const double rcut, const Vec3d& pi,
-                                                        const double hi, const int i, const shape* shpi,
-                                                        const Quaternion& oi) {
-  filter_driver<Driver> filter = {driver};
-  const Vec3d vi = shpi->get_vertex(i, pi, hi, oi);
-  return filter(rcut + shpi->minkowski(hi), vi);
-}
-
+/**
+ * @brief Filters the vertex i (vertexes[i], shape shpi at homothety hi) against a driver.
+ */
 template <typename Driver, typename VertexType>
 ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_driver(Driver& driver, const double rcut, const VertexType& vertexes,
                                                         const double hi, const int i, const shape* shpi) {
-  filter_driver<Driver> filter = {driver};
-  return filter(rcut + shpi->minkowski(hi), vertexes[i]);
+  return driver.filter(rcut + shpi->minkowski(hi), vertexes[i]);
 }
 
-// -> First Filters
-template <typename Driver>
-struct detector_driver {
-  Driver& driver;
-  template <typename... Args>
-  ONIKA_HOST_DEVICE_FUNC inline std::tuple<bool, double, Vec3d, Vec3d> operator()(Args&&... args) {
-    return driver.detector(std::forward<Args>(args)...);
-  }
-};
-
-// API
-template <typename Driver>
-ONIKA_HOST_DEVICE_FUNC inline std::tuple<bool, double, Vec3d, Vec3d> detector_vertex_driver(
-    Driver& driver, const Vec3d& pi, const double hi, const int i, const shape* shpi, const Quaternion& oi) {
-  detector_driver<Driver> detector = {driver};
-  const Vec3d vi = shpi->get_vertex(i, pi, hi, oi);
-  return detector(shpi->minkowski(hi), vi);
-}
-
+/**
+ * @brief Detects the contact between the vertex i (vertexes[i], shape shpi at homothety hi) and a driver.
+ */
 template <typename Driver, typename VertexType>
 ONIKA_HOST_DEVICE_FUNC inline std::tuple<bool, double, Vec3d, Vec3d> detector_vertex_driver(
     Driver& driver, const VertexType& vertexes, const double hi, const int i, const shape* shpi) {
-  detector_driver<Driver> detector = {driver};
-  return detector(shpi->minkowski(hi), vertexes[i]);
+  return driver.detector(shpi->minkowski(hi), vertexes[i]);
 }
 
+/**
+ * @brief Detects the contact between a sphere (position, radius) and a driver.
+ */
 template <typename Driver>
 ONIKA_HOST_DEVICE_FUNC inline std::tuple<bool, double, Vec3d, Vec3d> detector_vertex_driver(Driver& driver,
                                                                                             const Vec3d& position,
                                                                                             const double radius) {
-  detector_driver<Driver> detector = {driver};
-  return detector(radius, position);
+  return driver.detector(radius, position);
 }
 }  // namespace exaDEM

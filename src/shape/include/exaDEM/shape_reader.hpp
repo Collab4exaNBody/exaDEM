@@ -22,6 +22,8 @@ under the License.
 #include <cassert>
 #include <exaDEM/shapes.hpp>
 #include <fstream>
+#include <map>
+#include <sstream>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
@@ -29,21 +31,17 @@ namespace exaDEM {
  * @brief Read a single shape from an input stream.
  *
  * @param input       Input file stream (should be open and valid).
- * @param big_shape   Optional flag to handle very large shapes (default: false).
  *
  * @return shape      Fully populated shape object.
  */
-inline shape read_shp(std::ifstream& input, bool big_shape = false) {
+inline shape read_shp(std::ifstream& input) {
   shape shp;
-  std::string key, line;
+  std::string key;
   std::vector<int> face_indices_buffer;
-  Vec3d position = {0, 0, 0};
   while (input >> key) {
     if (key == "name") {
       input >> shp.name_;
-    }
-    // recomputed
-    if (key == "preCompDone") {
+    } else if (key == "preCompDone") {
       std::string preCompDoneType;
       input >> preCompDoneType;
       if (preCompDoneType != "y") {
@@ -62,25 +60,21 @@ inline shape read_shp(std::ifstream& input, bool big_shape = false) {
       Vec3d Im;
       input >> Im.x >> Im.y >> Im.z;
       shp.inertia_on_mass_ = Im;
-    } else if (key == "position") {
-      input >> position.x >> position.y >> position.z;
     } else if (key == "nv") {
       int num_vertices = 0;
       input >> num_vertices;
       assert(num_vertices != 0);
+      shp.vertices_.reserve(num_vertices);
       for (int i = 0; i < num_vertices; i++) {
-        getline(input, line);
         Vec3d vertex;
         input >> vertex.x >> vertex.y >> vertex.z;
-        vertex = {vertex.x, vertex.y, vertex.z};
         shp.add_vertex(vertex);
       }
     } else if (key == "ne") {
       int num_edges = 0;
       input >> num_edges;
-      // assert(ne!=0);
+      shp.edges_.reserve(2 * num_edges);
       for (int i = 0; i < num_edges; i++) {
-        getline(input, line);
         int e1, e2;
         input >> e1 >> e2;
         shp.add_edge(e1, e2);
@@ -89,7 +83,6 @@ inline shape read_shp(std::ifstream& input, bool big_shape = false) {
       int num_faces = 0;
       input >> num_faces;
       for (int i = 0; i < num_faces; i++) {
-        getline(input, line);
         int n = 0;
         input >> n;
         assert(n != 0);
@@ -103,10 +96,7 @@ inline shape read_shp(std::ifstream& input, bool big_shape = false) {
     } else if (key == "na") {
       color_log::debug("read_shape", "na is no longer used; face areas are now computed.");
     } else if (key == ">") {  // close the shape
-      shp.obb_ = build_obb_from_shape(shp);
-      shp.pre_compute_obb_edges(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-      shp.pre_compute_obb_faces(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-      shp.compute_face_areas();
+      shp.finalize();
       return shp;
     }
   }
@@ -119,12 +109,11 @@ inline shape read_shp(std::ifstream& input, bool big_shape = false) {
  * @brief Reads multiple shapes from a file and stores them in a container.
  *
  * @param file_name  Path to the input file.
- * @param big_shape  Flag to indicate handling of large shapes (default: false).
  * @param vtk  Flag to indicate if the vtk file is generated.
  * @return A vector containing the shapes read from the file.
  */
-inline std::vector<shape> read_shps(const std::string file_name, bool big_shape = false, bool vtk = false) {
-  std::ifstream input(file_name.c_str());
+inline std::vector<shape> read_shps(const std::string& file_name, bool vtk = false) {
+  std::ifstream input(file_name);
   std::vector<shape> res;
   if (!input.is_open()) {
     color_log::error("read_shps", "Impossible to open the input file: " + file_name);
@@ -133,33 +122,32 @@ inline std::vector<shape> read_shps(const std::string file_name, bool big_shape 
 
   for (std::string line; getline(input, line);) {
     if (line == "<") {
-      shape shp = read_shp(input, big_shape);
-      /* too much verbosity
-         if (!big_shape)
-         shp.print();
-       */
-      if (vtk) shp.write_paraview();
-      res.push_back(shp);
+      res.push_back(read_shp(input));
+      if (vtk) {
+        res.back().write_paraview();
+      }
     }
   }
   return res;
 }
 
 /**
- * @brief Read multiple shapes from a file.
+ * @brief Read the first shape of a file.
  *
  * @param file_name  Path to the input shape file.
- * @param big_shape  Optional flag for large shapes (default: false).
  */
-inline shape read_shp(const std::string file_name, bool big_shape = false) {
-  std::ifstream input(file_name.c_str());
+inline shape read_shp(const std::string& file_name) {
+  std::ifstream input(file_name);
+  if (!input.is_open()) {
+    color_log::error("read_shp", "Impossible to open the input file: " + file_name);
+    return shape();
+  }
   for (std::string line; getline(input, line);) {
     if (line == "<") {
-      return read_shp(input, big_shape);
+      return read_shp(input);
     }
   }
-  color_log::warning("read_shape", "No shape find into the file " + file_name + ".");
-  color_log::warning("read_shape", "This file is ignored" + file_name + ".");
+  color_log::warning("read_shape", "No shape found in the file " + file_name + ", this file is ignored.");
   return shape();
 }
 
@@ -168,22 +156,11 @@ inline shape read_shp(const std::string file_name, bool big_shape = false) {
  *
  * @param shps       Container to store the parsed shapes.
  * @param file_name  Path to the input shape file.
- * @param big_shape  Optional flag for large shapes (default: false).
  * @param vtk  Flag to indicate if the vtk file is generated.
  */
-inline void read_shp(shapes& shps, const std::string file_name, bool big_shape = false, bool vtk = false) {
-  std::ifstream input(file_name.c_str());
-  if (!input.is_open()) {
-    color_log::error("read_shp", "Impossible to open the input file: " + file_name);
-    return;
-  }
-
-  for (std::string line; getline(input, line);) {
-    if (line == "<") {
-      shape shp = read_shp(input, big_shape);
-      shps.add_shape(shp);
-      if (vtk) shp.write_paraview();
-    }
+inline void read_shp(shapes& shps, const std::string& file_name, bool vtk = false) {
+  for (shape& shp : read_shps(file_name, vtk)) {
+    shps.add_shape(shp);
   }
 }
 

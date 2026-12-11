@@ -192,4 +192,16 @@ UNIT_TEST(register_shapes_renames_duplicates) {
   CHECK(shps[1]->name_ == "AX");
 }
 
+UNIT_TEST(register_shapes_renames_until_unique) {
+  ParticleTypeMap ptm;
+  shapes shps;
+  std::vector<shape> first = {make_cube("A"), make_cube("AX")};
+  exaDEM::register_shapes(ptm, shps, first);
+  std::vector<shape> second = {make_cube("A")};
+  exaDEM::register_shapes(ptm, shps, second);
+  CHECK(second[0].name_ == "AXX");  // "A" and "AX" are taken
+  CHECK(ptm.size() == 3);
+  CHECK(shps.size() == 3);
+}
+
 UNIT_TEST_MAIN()

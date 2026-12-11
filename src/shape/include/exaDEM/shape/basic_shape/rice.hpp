@@ -30,7 +30,7 @@ namespace basic_shape {
  * @param length Rice length
  * @param minkowski Minkowski radius
  */
-shape create_rice(std::string name, double length, double minkowski) {
+inline shape create_rice(const std::string& name, double length, double minkowski) {
   // rename
   const double c = length;
   const double r = minkowski;
@@ -52,9 +52,10 @@ shape create_rice(std::string name, double length, double minkowski) {
   // X-axis: Rolling (sum of axial inertias)
   double Ix_m = (v_cyl * 0.5 * r * r + v_sph * 0.4 * r * r) * inv_v_tot;
 
-  // Y & Z axes: Tumbling (Parallel Axis Theorem for the two hemispheres)
+  // Y & Z axes: Tumbling. The two hemispheres form a ball whose points are shifted by c/2 along X:
+  // int (c/2 + |x|)^2 = v_sph c^2 / 4 + c int |x| + int x^2, with int |x| = pi r^4 / 2 over the ball.
   double Iy_cyl = v_cyl * ((c * c / 12.0) + (r * r / 4.0));
-  double Iy_sph = v_sph * ((0.4 * r * r) + (0.25 * c * c));
+  double Iy_sph = v_sph * ((0.4 * r * r) + (0.25 * c * c)) + 0.5 * c * pi * r * r * r * r;
   double Iy_m = (Iy_cyl + Iy_sph) * inv_v_tot;
 
   // Final normalized inertia vector
@@ -68,9 +69,7 @@ shape create_rice(std::string name, double length, double minkowski) {
   shp.for_all_vertices(func);
   shp.add_edge(0, 1);
 
-  shp.obb_ = build_obb_from_shape(shp);
-  shp.pre_compute_obb_edges(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-  shp.pre_compute_obb_faces(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
+  shp.finalize();
   return shp;
 }
 }  // namespace basic_shape

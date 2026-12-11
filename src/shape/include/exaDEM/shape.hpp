@@ -33,15 +33,11 @@ under the License.
 #include <limits>
 #include <vector>
 
-// #include <exaDEM/shape_printer.hpp>
-
 namespace exaDEM {
 struct subBox {
   size_t isub;
   int nbPoints;
 };
-
-OBB build_OBB(const std::span<Vec3d> vec, double radius);
 
 /**
  * @brief Structure representing a polyhedral shape for DEM simulations.
@@ -74,7 +70,7 @@ struct shape {
   }
 
   /**
-   * @brief Clear vertices, edges, faces and reset the name.
+   * @brief Clear vertices, edges, faces and the data derived from them, and reset the name.
    */
   void clear() {
     vertices_.clear();
@@ -82,57 +78,48 @@ struct shape {
     faces_.resize(1);
     faces_[0] = 0;
     edges_.clear();
+    offset_faces_.clear();
+    face_area_.clear();
+    obb_vertices_.clear();
+    obb_edges_.clear();
+    obb_faces_.clear();
     name_ = "undefined";
   }
 
   // #######  pre compute functions ######## //
 
   /**
-   * @brief Precompute OBBs for edges based on particle center and orientation.
+   * @brief Recompute the data derived from the geometry: global OBB, face areas and edge/face OBBs.
+   * Call it once vertices, edges, faces (offsets included) and the Minkowski radius are set.
+   * @warning This function use OMP and should not be called in a parallel region.
+   */
+  inline void finalize();
+
+  /**
+   * @brief Precompute OBBs for vertices, enlarged by the Minkowski radius.
+   * @param v Vertex positions.
+   */
+  inline void pre_compute_obb_vertices(const Vec3d* v);
+
+  /**
+   * @brief Precompute OBBs for edges, enlarged by the Minkowski radius.
+   * @param v Vertex positions.
+   */
+  inline void pre_compute_obb_edges(const Vec3d* v);
+
+  /**
+   * @brief Precompute OBBs for faces, enlarged by the Minkowski radius.
+   * @param v Vertex positions.
+   */
+  inline void pre_compute_obb_faces(const Vec3d* v);
+
+  /**
+   * @brief Compute the vertex/edge/face OBBs of the shape placed at (particle_center, particle_quat).
+   * @param scratch Buffer of at least get_number_of_vertices() Vec3d, filled with the vertex positions.
    * @param particle_center Center of the particle.
    * @param particle_quat Orientation of the particle.
    */
-  inline void pre_compute_obb_edges(const Vec3d& particle_center, const Quaternion& particle_quat);
-
-  /**
-   * @brief Precompute OBBs for faces based on particle center and orientation.
-   * @param particle_center Center of the particle.
-   * @param particle_quat Orientation of the particle.
-   */
-  inline void pre_compute_obb_faces(const Vec3d& particle_center, const Quaternion& particle_quat);
-
-  /**
-   * @brief Precompute OBBs for vertices using scratch memory.
-   * @param scratch Temporary array of Vec3d.
-   */
-  inline void pre_compute_obb_vertices(const Vec3d* scratch);
-
-  /**
-   * @brief Precompute OBBs for edges using scratch memory.
-   * @param scratch Temporary array of Vec3d.
-   */
-  inline void pre_compute_obb_edges(const Vec3d* scratch);
-
-  /**
-   * @brief Precompute OBBs for faces using scratch memory.
-   * @param scratch Temporary array of Vec3d.
-   */
-  inline void pre_compute_obb_faces(const Vec3d* scratch);
-
-  /*
-   * @brief Enlarge all OBBs by a given value.
-   * @param value Amount to enlarge.
-   */
-  inline void increase_obb(const double value);
-
-  /**
-   * @brief Compute all OBBs with scratch memory, particle center, and
-   * orientation.
-   * @param scratch Temporary array of Vec3d.
-   * @param particle_center Center of the particle.
-   * @param particle_quat Orientation of the particle.
-   */
-  void compute_prepro_obb(Vec3d* scratch, const Vec3d& particle_center, const Quaternion& particle_quat);
+  inline void compute_prepro_obb(Vec3d* scratch, const Vec3d& particle_center, const Quaternion& particle_quat);
 
   /**
    * @brief Computes the volume of the shape at the given homothety (recomputed on every call,
@@ -161,25 +148,10 @@ struct shape {
    * @return Inertia on mass vector (by value)
    */
   ONIKA_HOST_DEVICE_FUNC
-  inline const Vec3d compute_Im(double h = 1.0) { return h * h * inertia_on_mass_; }
-
-  /**
-   * @brief Computes the inertia on mass vector at the given homothety (const version, recomputed on every call).
-   * @param h homothety
-   * @return Inertia on mass vector (by value)
-   */
-  ONIKA_HOST_DEVICE_FUNC
-  inline const Vec3d compute_Im(double h = 1.0) const { return h * h * inertia_on_mass_; }
+  inline Vec3d compute_Im(double h = 1.0) const { return h * h * inertia_on_mass_; }
 
   /**
    * @brief Get number of vertices.
-   * @return Number of vertices
-   */
-  ONIKA_HOST_DEVICE_FUNC
-  inline int get_number_of_vertices() { return onika::cuda::vector_size(vertices_); }
-
-  /**
-   * @brief Get number of vertices (const version).
    * @return Number of vertices
    */
   ONIKA_HOST_DEVICE_FUNC
@@ -190,27 +162,10 @@ struct shape {
    * @return Number of edges
    */
   ONIKA_HOST_DEVICE_FUNC
-  inline int get_number_of_edges() { return onika::cuda::vector_size(edges_) / 2; }
-
-  /**
-   * @brief Get number of edges (const version).
-   * @return Number of edges
-   */
-  ONIKA_HOST_DEVICE_FUNC
   inline int get_number_of_edges() const { return onika::cuda::vector_size(edges_) / 2; }
 
   /**
    * @brief Get number of faces.
-   * @return Number of faces
-   */
-  ONIKA_HOST_DEVICE_FUNC
-  inline int get_number_of_faces() {
-    const int* __restrict__ faces = onika::cuda::vector_data(faces_);
-    return faces[0];
-  }
-
-  /**
-   * @brief Get number of faces (const version).
    * @return Number of faces
    */
   ONIKA_HOST_DEVICE_FUNC
@@ -242,22 +197,7 @@ struct shape {
   }
 
   /**
-   * @brief Get the transformed vertex position given particle center and
-   * orientation (non-const).
-   * @param i Vertex index
-   * @param p Particle center
-   * @param orient Particle orientation
-   * @return Transformed vertex position
-   */
-  ONIKA_HOST_DEVICE_FUNC
-  inline Vec3d get_vertex(int i, const Vec3d& p, const double h, const Quaternion& orient) {
-    const Vec3d* __restrict__ vertices = onika::cuda::vector_data(vertices_);
-    return p + orient * (h * vertices[i]);
-  }
-
-  /**
-   * @brief Get the transformed vertex position given particle center and
-   * orientation (const version).
+   * @brief Get the transformed vertex position given particle center, homothety and orientation.
    * @param i Vertex index
    * @param p Particle center
    * @param orient Particle orientation
@@ -270,18 +210,7 @@ struct shape {
   }
 
   /**
-   * @brief Get an edge by index (non-const).
-   * @param i Edge index
-   * @return Pair of vertex indices defining the edge
-   */
-  ONIKA_HOST_DEVICE_FUNC
-  inline std::pair<int, int> get_edge(int i) {
-    const int* __restrict__ edges = onika::cuda::vector_data(edges_);
-    return {edges[2 * i], edges[2 * i + 1]};
-  }
-
-  /**
-   * @brief Get an edge by index (const version).
+   * @brief Get an edge by index.
    * @param i Edge index
    * @return Pair of vertex indices defining the edge
    */
@@ -313,21 +242,15 @@ struct shape {
 
   /**
    * @brief Compute offsets for each face in the flat faces array.
-   * @warning This function use OMP and should not be called in a parallel region.
    */
   inline void compute_offset_faces() {
-    int n = this->get_number_of_faces();
+    const int n = this->get_number_of_faces();
     offset_faces_.resize(n);
-    int* start = this->get_faces();
-#pragma omp parallel for
+    const int* faces = this->get_faces();
+    int offset = 1;  // faces[0] is the number of faces
     for (int i = 0; i < n; i++) {
-      int* ptr = start + 1;  // the first element is the total number of face
-      int acc = 1;
-      for (int it = i; it > 0; it--) {
-        acc += ptr[0] + 1;  // ptr[0] contains the number of vertices of this face
-        ptr += ptr[0] + 1;
-      }
-      offset_faces_[i] = acc;
+      offset_faces_[i] = offset;
+      offset += faces[offset] + 1;  // faces[offset] is the number of vertices of this face
     }
   }
 
@@ -358,10 +281,10 @@ struct shape {
   }
 
   /**
-   * @brief Get a face by index.
+   * @brief Get the area of a face.
    * @param i Face index
    * @param h homothety
-   * @return Pair {pointer to vertex indices, number of vertices}
+   * @return Face area at homothety h
    */
   ONIKA_HOST_DEVICE_FUNC
   double get_face_area(int i, double h = 1.0) const {
@@ -385,11 +308,11 @@ struct shape {
   }
 
   /**
-   * @brief Get the oriented and translated OBB of an edge.
+   * @brief Get the oriented and translated OBB of a face.
    * @param position Particle center position
-   * @param index Edge index
+   * @param index Face index
    * @param orientation Particle orientation
-   * @return Transformed OBB of the edge
+   * @return Transformed OBB of the face
    */
   ONIKA_HOST_DEVICE_FUNC
   inline OBB get_obb_face(const Vec3d& position, const size_t index, const Quaternion& orientation) const {
@@ -418,55 +341,26 @@ struct shape {
   }
 
   /**
-   * @brief Add a face to the shape.
-   * @param n Number of vertices in the face (must be > 0)
-   * @param data Pointer to an array of vertex indices
+   * @brief Add a face to the shape. Call compute_offset_faces() once all faces are added.
+   * @param num_vertices Number of vertices in the face (must be > 0)
+   * @param vertex_indices Pointer to an array of vertex indices
    */
-  void add_face(size_t num_vertices, int* const vertex_indices) {
+  void add_face(size_t num_vertices, const int* vertex_indices) {
     assert(num_vertices != 0);
     faces_[0]++;
     const size_t old_size = faces_.size();
-    faces_.resize(old_size + num_vertices + 1);  // number of vertex + 1 storage to this number
-    faces_[old_size] = num_vertices;
+    faces_.resize(old_size + num_vertices + 1);  // number of vertices + vertex indices
+    faces_[old_size] = static_cast<int>(num_vertices);
     for (size_t it = 0; it < num_vertices; it++) {
       faces_[old_size + 1 + it] = vertex_indices[it];
     }
   }
 
-  void add_face(std::initializer_list<int> vertex_indices) {
-    size_t num_vertices = vertex_indices.size();
-    assert(num_vertices != 0);
-
-    // Initialise le compteur de faces si faces_ est vide
-    if (faces_.empty()) {
-      faces_.push_back(0);
-    }
-
-    faces_[0]++;  // Incrémente le nombre total de faces
-
-    const size_t old_size = faces_.size();
-
-    // On réserve l'espace : num_vertices + 1 (pour stocker le nombre de sommets)
-    faces_.resize(old_size + num_vertices + 1);
-
-    faces_[old_size] = static_cast<int>(num_vertices);
-
-    // Copie efficace des sommets
-    size_t i = 1;
-    for (int idx : vertex_indices) {
-      faces_[old_size + i] = idx;
-      i++;
-    }
-  }
+  void add_face(std::initializer_list<int> vertex_indices) { add_face(vertex_indices.size(), vertex_indices.begin()); }
 
   /**
-   * @brief retur, the minkowski radius used for detection.
-   * @param radius Minkowsku radius
+   * @brief Return the Minkowski radius used for detection (scaled by the homothety h).
    */
-  ONIKA_HOST_DEVICE_FUNC double minkowski() { return radius_; }
-
-  ONIKA_HOST_DEVICE_FUNC double minkowski(double h) { return h * minkowski(); }
-
   ONIKA_HOST_DEVICE_FUNC double minkowski() const { return radius_; }
 
   ONIKA_HOST_DEVICE_FUNC double minkowski(double h) const { return h * minkowski(); }
@@ -604,7 +498,7 @@ struct shape {
   }
 
   /**
-   * @brief Rescale the shape by a given factor.
+   * @brief Rescale the shape by a given factor. Volume, I/m, face areas and OBBs are updated.
    * @param scale Scaling factor
    * @param enable_minkowski_rescaling Enable to rescale the minkowski radius
    */
@@ -612,20 +506,16 @@ struct shape {
     if (enable_minkowski_rescaling) {
       radius_ *= scale;
     }
-
     auto scale_vertices = [](Vec3d& v, double s) { v = s * v; };
     for_all_vertices(scale_vertices, scale);
-    volume_ = this->compute_volume(scale);
+    volume_ *= scale * scale * scale;  // 0 stays 0 (mesh)
     inertia_on_mass_ = this->compute_Im(scale);
-    std::vector<Vec3d> vertices;
-    vertices.resize(vertices_.size());
-    for (size_t vid = 0; vid < vertices_.size(); vid++) vertices[vid] = get_vertex(vid);
-    obb_ = build_OBB(vertices, radius_);
+    finalize();
   }
 
   /**
-   * @brief Deform the shape with non-uniform factors [x, y, z].
-   * @params deformation Vector containing scale factors.
+   * @brief Deform the shape with non-uniform factors [x, y, z]. Volume, face areas and OBBs are updated, not I/m.
+   * @param deformation Vector containing scale factors.
    */
   void deform(const Vec3d& deformation) {
     auto deform_vertices = [](Vec3d& v, const Vec3d& d) {
@@ -634,15 +524,25 @@ struct shape {
       v.z = v.z * d.z;
     };
     for_all_vertices(deform_vertices, deformation);
-    if (volume_ != 0) {
-      volume_ *= (deformation.x * deformation.y * deformation.z);
+    volume_ *= deformation.x * deformation.y * deformation.z;
+    finalize();
+  }
+
+  /**
+   * @brief Compute the area of a face (fan triangulation, the face is assumed convex), 0 if it has less than 3
+   * vertices.
+   * @param face_idx Face index
+   */
+  double compute_face_area(int face_idx) const {
+    auto [vertices_ptr, face_size] = this->get_face(face_idx);
+    double surface = 0.0;
+    const Vec3d& v0 = vertices_[vertices_ptr[0]];
+    for (int j = 1; j < face_size - 1; j++) {
+      const Vec3d v1 = vertices_[vertices_ptr[j]] - v0;
+      const Vec3d v2 = vertices_[vertices_ptr[j + 1]] - v0;
+      surface += 0.5 * norm(cross(v1, v2));
     }
-    std::vector<Vec3d> vertices;
-    vertices.resize(vertices_.size());
-    for (size_t vid = 0; vid < vertices_.size(); vid++) {
-      vertices[vid] = get_vertex(vid);
-    }
-    obb_ = build_OBB(vertices, radius_);
+    return surface;
   }
 
   /**
@@ -652,24 +552,11 @@ struct shape {
    */
   double compute_surface() const {
     double surface = 0.0;
-    const size_t n_faces = this->get_number_of_faces();
-
+    const int n_faces = this->get_number_of_faces();
 #pragma omp parallel for reduction(+ : surface)
-    for (size_t face_idx = 0; face_idx < n_faces; face_idx++) {
-      auto [vertices_ptr, face_size] = this->get_face(face_idx);
-      assert(face_size >= 1);
-      const Vec3d& v0 = vertices_[vertices_ptr[0]];
-
-      if (face_size >= 3) {
-        for (int j = 1; j < face_size - 1; j++) {
-          const size_t k = j + 1;
-          const Vec3d v1 = vertices_[vertices_ptr[j]] - v0;
-          const Vec3d v2 = vertices_[vertices_ptr[k]] - v0;
-          surface += 0.5 * norm(cross(v1, v2));
-        }
-      }
+    for (int face_idx = 0; face_idx < n_faces; face_idx++) {
+      surface += compute_face_area(face_idx);
     }
-
     return surface;
   }
 
@@ -678,27 +565,16 @@ struct shape {
    * @warning This function use OMP and should not be called in a parallel region.
    */
   void compute_face_areas() {
-    const size_t n_faces = this->get_number_of_faces();
+    const int n_faces = this->get_number_of_faces();
     face_area_.resize(n_faces);
-
-#pragma omp parallel for
-    for (size_t face_idx = 0; face_idx < n_faces; face_idx++) {
-      double surface = 0;
-      auto [vertices_ptr, face_size] = this->get_face(face_idx);
-      assert(face_size >= 1);
-      const Vec3d& v0 = vertices_[vertices_ptr[0]];
-
-      if (face_size >= 3) {
-        for (int j = 1; j < face_size - 1; j++) {
-          const size_t k = j + 1;
-          const Vec3d v1 = vertices_[vertices_ptr[j]] - v0;
-          const Vec3d v2 = vertices_[vertices_ptr[k]] - v0;
-          surface += 0.5 * norm(cross(v1, v2));
-        }
-      } else {
-        color_log::error("compute_face_areas", "This is not a face (n_vertices<3)");
+    for (int face_idx = 0; face_idx < n_faces; face_idx++) {
+      if (get_face(face_idx).second < 3) {
+        color_log::error("compute_face_areas", "This is not a face (n_vertices<3) in shape " + name_);
       }
-      face_area_[face_idx] = surface;
+    }
+#pragma omp parallel for
+    for (int face_idx = 0; face_idx < n_faces; face_idx++) {
+      face_area_[face_idx] = compute_face_area(face_idx);
     }
   }
 
@@ -773,48 +649,32 @@ struct shape {
   void buildOBBtree() {
     obbtree_.reset(obbtree_.root);
     std::vector<OBBbundle<subBox>> obb_bundles;
+    obb_bundles.reserve(get_number_of_faces() + get_number_of_edges() + get_number_of_vertices());
 
-    // Build OBBs for faces
+    // leaves are told apart by their number of points: 1 vertex, 2 edge, >= 3 face
+    auto add_bundle = [this, &obb_bundles](size_t isub, const int* vertex_ids, int n_vertices) {
+      OBBbundle<subBox> bundle;
+      bundle.data.isub = isub;
+      bundle.data.nbPoints = n_vertices;
+      bundle.points.resize(n_vertices);
+      for (int vi = 0; vi < n_vertices; vi++) {
+        bundle.points[vi] = vertices_[vertex_ids[vi]];
+      }
+      bundle.obb = build_OBB(bundle.points, radius_);
+      obb_bundles.push_back(std::move(bundle));
+    };
+
     for (int face_idx = 0; face_idx < this->get_number_of_faces(); ++face_idx) {
       auto [vertex_ids, n_vertices] = this->get_face(face_idx);
-      OBBbundle<subBox> bundle;
-      bundle.data.isub = face_idx;
-      bundle.data.nbPoints = n_vertices;
-
-      for (int vi = 0; vi < n_vertices; vi++) bundle.points.push_back(vertices_[vertex_ids[vi]]);
-
-      std::vector<OBBbundle<subBox>> single_bundle{bundle};
-      bundle.obb = OBBtree<subBox>::fitOBB(single_bundle, radius_);
-      obb_bundles.push_back(bundle);
+      add_bundle(face_idx, vertex_ids, n_vertices);
     }
-
-    // Build OBBs for edges
     for (int edge_idx = 0; edge_idx < this->get_number_of_edges(); ++edge_idx) {
-      auto [v0, v1] = this->get_edge(edge_idx);
-      OBBbundle<subBox> bundle;
-      bundle.data.isub = edge_idx;
-      bundle.data.nbPoints = 2;
-      bundle.points.push_back(vertices_[v0]);
-      bundle.points.push_back(vertices_[v1]);
-
-      std::vector<OBBbundle<subBox>> single_bundle{bundle};
-      bundle.obb = OBBtree<subBox>::fitOBB(single_bundle, radius_);
-      obb_bundles.push_back(bundle);
+      add_bundle(edge_idx, edges_.data() + 2 * edge_idx, 2);
     }
-
-    // Build OBBs for vertices
     for (int vert_idx = 0; vert_idx < this->get_number_of_vertices(); ++vert_idx) {
-      OBBbundle<subBox> bundle;
-      bundle.data.isub = vert_idx;
-      bundle.data.nbPoints = 1;
-      bundle.points.push_back(vertices_[vert_idx]);
-
-      std::vector<OBBbundle<subBox>> single_bundle{bundle};
-      bundle.obb = OBBtree<subBox>::fitOBB(single_bundle, radius_);
-      obb_bundles.push_back(bundle);
+      add_bundle(vert_idx, &vert_idx, 1);
     }
 
-    // Recursively build the OBB tree
     obbtree_.root = OBBtree<subBox>::recursiveBuild(obbtree_.root, obb_bundles, radius_);
   }
 
@@ -889,51 +749,11 @@ struct shape {
   }
 
   /**
-   * @brief Export the shape to a Paraview-compatible VTK file.
+   * @brief Export the shape to a Paraview-compatible VTK file (name_.vtk).
    */
-  inline void write_paraview() {
-    using exanb::ldbg;
-    ldbg << " writting paraview for shape " << this->name_ << std::endl;
-    std::string name = name_ + ".vtk";
-    std::ofstream outFile(name);
-    if (!outFile) {
-      color_log::error("Shape::write_paraview", "Impossible to create an output file!", false);
-      color_log::error("Shape::write_paraview", "Impossible to open the file: " + name, false);
-      return;
-    }
-    outFile << "# vtk DataFile Version 3.0" << std::endl;
-    outFile << "Spheres" << std::endl;
-    outFile << "ASCII" << std::endl;
-    outFile << "DATASET POLYDATA" << std::endl;
-    outFile << "POINTS " << this->get_number_of_vertices() << " float" << std::endl;
-    auto writer_v = [](Vec3d& v, std::ofstream& out) { out << v.x << " " << v.y << " " << v.z << std::endl; };
-
-    for_all_vertices(writer_v, outFile);
-
-    outFile << std::endl;
-
-    outFile << "LINES " << this->get_number_of_edges() << " " << 3 * this->get_number_of_edges() << std::endl;
-
-    auto writer_e = [](int a, int b, std::ofstream& out) { out << "2 " << a << " " << b << std::endl; };
-
-    for_all_edges(writer_e, outFile);
-
-    int count_polygon_size = this->get_number_of_faces();
-    int count_polygon_table_size = 0;
-    int* ptr = this->faces_.data() + 1;
-    for (int it = 0; it < count_polygon_size; it++) {
-      count_polygon_table_size += ptr[0] + 1;  // number of vertices + vertex idexes
-      ptr += ptr[0] + 1;                       // -> next face
-    }
-    outFile << std::endl;
-
-    outFile << "POLYGONS " << count_polygon_size << " " << count_polygon_table_size << std::endl;
-    auto writer_f = [](const size_t size, const int* data, std::ofstream& out) {
-      out << size;
-      for (size_t it = 0; it < size; it++) out << " " << data[it];
-      out << std::endl;
-    };
-    for_all_faces(writer_f, outFile);
+  inline void write_paraview() const {
+    exanb::ldbg << " writting paraview for shape " << this->name_ << std::endl;
+    write_vtk(name_ + ".vtk", Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0}, true);
   }
 
   /**
@@ -945,44 +765,52 @@ struct shape {
    * @param quat Orientation quaternion of the shape.
    * @param basename File name prefix, the shape name if empty.
    */
-  inline void write_move_paraview(std::string path, int timestep, Vec3d& center, Quaternion& quat,
-                                  const std::string& basename = "") {
-    std::string time = std::to_string(timestep);
+  inline void write_move_paraview(const std::string& path, int timestep, const Vec3d& center, const Quaternion& quat,
+                                  const std::string& basename = "") const {
+    const std::string time = std::to_string(timestep);
     exanb::ldbg << " writting paraview for shape " << this->name_ << " timestep: " << time << std::endl;
-    std::string name = path + (basename.empty() ? name_ : basename) + "_" + time + ".vtk";
-    std::ofstream outFile(name);
-    if (!outFile) {
-      color_log::error("Shape::write_move_paraview", "Impossible to create the output file: " + name, false);
+    write_vtk(path + (basename.empty() ? name_ : basename) + "_" + time + ".vtk", center, quat, false);
+  }
+
+ private:
+  /// @brief Write the shape placed at (center, quat) as VTK polydata (edges as lines if with_edges).
+  void write_vtk(const std::string& name, const Vec3d& center, const Quaternion& quat, bool with_edges) const {
+    std::ofstream out(name);
+    if (!out) {
+      color_log::error("Shape::write_vtk", "Impossible to create the output file: " + name, false);
       return;
     }
-    outFile << "# vtk DataFile Version 3.0" << std::endl;
-    outFile << "Spheres" << std::endl;
-    outFile << "ASCII" << std::endl;
-    outFile << "DATASET POLYDATA" << std::endl;
-    outFile << "POINTS " << this->get_number_of_vertices() << " float" << std::endl;
-    auto writer_v = [](const Vec3d& v, const Vec3d& center, const Quaternion& Q, std::ofstream& out) {
-      Vec3d Vertex = center + Q * v;
-      out << Vertex.x << " " << Vertex.y << " " << Vertex.z << std::endl;
-    };
+    out << "# vtk DataFile Version 3.0" << std::endl;
+    out << "Spheres" << std::endl;
+    out << "ASCII" << std::endl;
+    out << "DATASET POLYDATA" << std::endl;
+    out << "POINTS " << this->get_number_of_vertices() << " float" << std::endl;
+    for (int i = 0; i < this->get_number_of_vertices(); i++) {
+      const Vec3d v = center + quat * get_vertex(i);
+      out << v.x << " " << v.y << " " << v.z << std::endl;
+    }
+    out << std::endl;
 
-    for_all_vertices(writer_v, center, quat, outFile);
-
-    outFile << std::endl;
-    int count_polygon_size = this->get_number_of_faces();
-    int count_polygon_table_size = 0;
-    int* ptr = this->faces_.data() + 1;
-    for (int it = 0; it < count_polygon_size; it++) {
-      count_polygon_table_size += ptr[0] + 1;  // number of vertices + vertex idexes
-      ptr += ptr[0] + 1;                       // -> next face
+    if (with_edges) {
+      const int ne = this->get_number_of_edges();
+      out << "LINES " << ne << " " << 3 * ne << std::endl;
+      for (int i = 0; i < ne; i++) {
+        auto [a, b] = get_edge(i);
+        out << "2 " << a << " " << b << std::endl;
+      }
+      out << std::endl;
     }
 
-    outFile << "POLYGONS " << count_polygon_size << " " << count_polygon_table_size << std::endl;
-    auto writer_f = [](const size_t size, const int* data, std::ofstream& out) {
+    // faces_ = [n_faces, n0, ids0..., n1, ids1...]: the polygon table is faces_ without its first element
+    out << "POLYGONS " << this->get_number_of_faces() << " " << faces_.size() - 1 << std::endl;
+    for (int i = 0; i < this->get_number_of_faces(); i++) {
+      auto [data, size] = get_face(i);
       out << size;
-      for (size_t it = 0; it < size; it++) out << " " << data[it];
+      for (int it = 0; it < size; it++) {
+        out << " " << data[it];
+      }
       out << std::endl;
-    };
-    for_all_faces(writer_f, outFile);
+    }
   }
 };
 };  // namespace exaDEM

@@ -30,7 +30,7 @@ namespace basic_shape {
  * @param length Cube length
  * @param minkowski Minkowski radius
  */
-shape create_cube(std::string name, double length, double minkowski) {
+inline shape create_cube(const std::string& name, double length, double minkowski) {
   // rename
   const double c = length;
   const double r = minkowski;
@@ -42,23 +42,23 @@ shape create_cube(std::string name, double length, double minkowski) {
   // ---------- Volume ----------
   shp.volume_ = c * c * c + 6.0 * c * c * r + 3.0 * pi * r * r * c + (4.0 / 3.0) * pi * r * r * r;
 
-  /// Compute Inertia
-  // Inertia Cube
-  double I = (1.0 / 6.0) * std::pow(c, 5);
+  // ---------- Inertia around z, int (x^2 + y^2) dV, for a unit density ----------
+  // Core cube
+  double I = std::pow(c, 5) / 6.0;
 
-  // Intertia Faces (6 prismes c x c x r)
-  const double d = 0.5 * (c + r);
-  const double I_face = (1.0 / 12.0) * c * c * r * (c * c + r * r);
-  const double V_face = c * c * r;
+  // Faces: 2 slabs c x c x r normal to z, 4 slabs c x c x r around z
+  I += 2.0 * r * std::pow(c, 4) / 6.0;
+  I += 4.0 * (c * c * (std::pow(0.5 * c + r, 3) - std::pow(0.5 * c, 3)) / 3.0 + r * std::pow(c, 4) / 12.0);
 
-  I += 6.0 * (I_face + V_face * d * d);
+  // Edges: 12 quarter cylinders. Grouped by direction, they form full cylinders of radius r and length c,
+  // each point being shifted by c/2 per axis normal to the edge.
+  const double r3 = r * r * r, r4 = r3 * r;
+  I += c * (0.5 * pi * r * r * c * c + (8.0 / 3.0) * c * r3 + 0.5 * pi * r4);  // 4 edges along z
+  I += 2.0 * (pi * r * r * c * c * c / 12.0 +
+              c * (0.25 * pi * r * r * c * c + (4.0 / 3.0) * c * r3 + 0.25 * pi * r4));  // 8 edges along x and y
 
-  // Interia Edges
-  const double V_edges = 3.0 * pi * r * r * c;
-  I += V_edges * ((c * c) / 12.0 + (r * r) / 2.0);
-
-  // Interia Vertices
-  I += (8.0 / 15.0) * pi * std::pow(r, 5);
+  // Vertices: 8 ball eighths, forming a ball shifted by c/2 per axis
+  I += (2.0 / 3.0) * pi * r3 * c * c + pi * c * r4 + (8.0 / 15.0) * pi * r4 * r;
 
   // ---------- I / m ----------
   shp.inertia_on_mass_ = I / shp.compute_volume() * Vec3d{1, 1, 1};
@@ -95,11 +95,7 @@ shape create_cube(std::string name, double length, double minkowski) {
   shp.add_face({4, 7, 3, 0});
   shp.add_face({1, 2, 6, 5});
   shp.compute_offset_faces();
-
-  shp.compute_face_areas();
-  shp.obb_ = build_obb_from_shape(shp);
-  shp.pre_compute_obb_edges(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-  shp.pre_compute_obb_faces(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
+  shp.finalize();
   return shp;
 }
 }  // namespace basic_shape

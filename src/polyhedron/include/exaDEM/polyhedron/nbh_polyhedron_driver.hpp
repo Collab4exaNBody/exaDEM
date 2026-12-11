@@ -126,7 +126,7 @@ ONIKA_HOST_DEVICE_FUNC inline void add_driver_interaction(
       pi.sub_ = i;
       for (size_t j = 0; j < grid_rshape_driver_accessor.rshape_nv_; j++) {
         size_t idx = grid_rshape_driver_accessor.grid_id_vertices_[j];
-        if (filter_vertex_vertex_v2(rVerlet, __particle__, __driver__)) {
+        if (filter_vertex_vertex(rVerlet, __particle__, __driver__)) {
           add_contact(item, i, idx);
         }
       }

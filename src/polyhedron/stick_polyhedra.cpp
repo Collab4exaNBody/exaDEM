@@ -34,6 +34,7 @@ under the License.
 #include <exaDEM/interaction/interaction_manager.hpp>
 #include <exaDEM/interaction/migration_test.hpp>
 #include <exaDEM/polyhedron/vertices.hpp>
+#include <exaDEM/shape_detection.hpp>
 #include <exaDEM/shapes.hpp>
 #include <exaDEM/traversal.hpp>
 
