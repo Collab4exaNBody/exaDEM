@@ -27,9 +27,7 @@ under the License.
 
 #include <exaDEM/shape_writer.hpp>
 #include <exaDEM/shapes.hpp>
-#include <filesystem>
 #include <iomanip>
-#include <vector>
 
 namespace exaDEM {
 using namespace exanb;

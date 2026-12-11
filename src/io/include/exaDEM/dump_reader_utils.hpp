@@ -34,7 +34,6 @@ under the License.
 #include <exaDEM/dump_field_sets.hpp>
 #include <exaDEM/interaction/grid_cell_interaction.hpp>
 #include <exaDEM/interaction/placeholder_interaction.hpp>
-#include <exanb/core/grid_fields.h>
 
 namespace exaDEM {
 

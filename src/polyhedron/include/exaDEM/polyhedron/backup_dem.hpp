@@ -28,7 +28,6 @@ under the License.
 #include <cmath>
 #include <cstdint>
 #include <exaDEM/shapes.hpp>
-#include <vector>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
