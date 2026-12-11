@@ -31,6 +31,7 @@ under the License.
 #include <exaDEM/dump_rockable_api.hpp>
 #include <exaDEM/interaction/grid_cell_interaction.hpp>
 #include <exaDEM/shape_reader.hpp>
+#include <exaDEM/shape_writer.hpp>
 #include <exaDEM/shapes.hpp>
 #include <filesystem>  // C++17
 

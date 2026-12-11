@@ -33,6 +33,7 @@ under the License.
 #include <exaDEM/interaction/migration_test.hpp>
 #include <exaDEM/polyhedron/nbh_polyhedron_driver.hpp>
 #include <exaDEM/polyhedron/vertices.hpp>
+#include <exaDEM/shapes.hpp>
 #include <exaDEM/traversal.hpp>
 
 namespace exaDEM {
