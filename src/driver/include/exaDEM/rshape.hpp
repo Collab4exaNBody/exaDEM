@@ -18,19 +18,22 @@ under the License.
 */
 
 #pragma once
+#include <algorithm>
+#include <limits>
+#include <sstream>
+#include <string>
 #include <onika/math/basic_types.h>
 #include <onika/math/quaternion.h>
 #include <onika/math/quaternion_yaml.h>
 #include <onika/physics/units.h>
+#include <onika/memory/memory_usage.h>
 
 #include <exaDEM/color_log.hpp>
+#include <exaDEM/driver_base.hpp>
 #include <exaDEM/driver_numerical_scheme_kernel.hpp>
 // plugin shape
 #include <exaDEM/rshape_grid.hpp>
 #include <exaDEM/shape.hpp>
-#include <exaDEM/shape_reader.hpp>
-#include <exaDEM/shape_writer.hpp>
-#include <filesystem>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
@@ -112,12 +115,16 @@ struct RShapeDriver {
   shape shp_;                                   /**< Shape of the R-Shape. */
   onika::memory::CudaMMVector<Vec3d> vertices_; /**< Collection of vertices_ (computed from shp_, quat, and center). */
   RShapeDriverGridCellIndexes grid_indexes_;    /**< Grid indexes for vertices_, edges, and faces of the shape. */
+  double max_vertex_norm_ = 0.0; /**< Largest distance from the center to a vertex of shp_ (set by initialize). */
 
-  /**
-   * @brief Get the type of the driver (in this case, RSHAPE).
-   * @return The type of the driver.
-   */
-  constexpr DRIVER_TYPE get_type() { return DRIVER_TYPE::RSHAPE; }
+  constexpr DRIVER_TYPE get_type() const { return DRIVER_TYPE::RSHAPE; }
+
+  /** @brief Field accessors. */
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /** @brief Print information about the R-Shape.
    */
@@ -174,8 +181,14 @@ struct RShapeDriver {
     }
 
     // remove relative paths
-    std::filesystem::path full_name = this->shp_.name_;
-    this->shp_.name_ = full_name.filename();
+    const size_t slash = shp_.name_.find_last_of('/');
+    if (slash != std::string::npos) {
+      shp_.name_ = shp_.name_.substr(slash + 1);
+    }
+    max_vertex_norm_ = 0.0;
+    for (int i = 0; i < shp_.get_number_of_vertices(); i++) {
+      max_vertex_norm_ = std::max(max_vertex_norm_, norm(shp_.vertices_[i]));
+    }
     // motion type
     if (!is_valid_motion_type(motion_type_, rshape_valid_motion_types)) {
       color_log::error("RShape::initialize", "Invalid Motion Type.");
@@ -389,19 +402,6 @@ struct RShapeDriver {
     vertices_[i] = shp_.get_vertex(i, fields_.center_, 1.0, fields_.quat_);
   }
 
-  /**
-   * @brief Field accessors for position, velocity, forces, moments, and orientation.
-   */
-  // Position getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
-  // Linear velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
-  // Accumulated forces getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
-  // Accumulated moment (torque) getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
-  // Angular velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
   // Orientation (quaternion) getter
   ONIKA_HOST_DEVICE_FUNC inline Quaternion& orientation() { return fields_.quat_; }
 
@@ -424,37 +424,12 @@ struct RShapeDriver {
    */
   inline bool stationary() const { return is_stationary(motion_type_) && (fields_.vrot_ == Vec3d{0, 0, 0}); }
 
-  /**
-   * @brief Write the rshape state as a YAML flow map.
-   */
-  void dump_state(std::stringstream& stream) const {
-    stream << "{ center: [" << fields_.center_ << "]";
-    stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]";
-    if (fields_.surface_ > 0) {
-      stream << ", surface: " << fields_.surface_;
-    }
-    if (fields_.drive_by_mom_) {
-      stream << ", moment: [" << fields_.applied_mom_ << "], inertia: [" << fields_.inertia_ << "]";
-    }
-    stream << ", quat: [" << fields_.quat_.w << "," << fields_.quat_.x << "," << fields_.quat_.y << ","
-           << fields_.quat_.z << "]";
-    if (is_force_motion(motion_type_)) {
-      stream << ", mass: " << fields_.mass_;
-    }
-    stream << " }";
-  }
+  /** @brief Write the rshape state as a YAML flow map. */
+  void dump_state(std::stringstream& stream) const;
 
   /** @brief Write the rshape and its shape file (path + name + .shp), header/indent as in dump_driver. */
   void dump(const std::string& header, int indent, const Driver_params& motion, int id, const std::string& path,
-            std::stringstream& stream) const {
-    const std::string filename = path + shp_.name_ + ".shp";
-    dump_driver(*this, header, indent, motion, id, stream, [&](const std::string& pad) {
-      stream << pad << "filename: " << filename << std::endl;
-      stream << pad << "minkowski: " << shp_.minkowski() << std::endl;
-    });
-    write_shp(shp_, filename);
-  }
+            std::stringstream& stream) const;
 
   /** @brief Write the rshape as a register_rshape operator (see write_op_drivers). */
   void dump_op(const Driver_params& motion, int id, const std::string& path, std::stringstream& stream) const {
@@ -464,6 +439,10 @@ struct RShapeDriver {
   /** @brief Write the rshape in the drivers: storage format (see dump_drivers/read_drivers). */
   void dump_data(const Driver_params& motion, int id, const std::string& path, std::stringstream& stream) const {
     dump("type: RSHAPE", 4, motion, id, path, stream);
+  }
+
+  inline size_t memory_bytes() const {
+    return sizeof(*this) + onika::memory::memory_bytes(vertices_, grid_indexes_.cells_, grid_indexes_.data_);
   }
 };
 

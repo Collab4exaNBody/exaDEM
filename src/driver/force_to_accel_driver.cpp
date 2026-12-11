@@ -96,7 +96,12 @@ class ForceToAccelDriverFunctor : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-          This operator updates driver centers using their velocities. Not that accelerations are not used.
+          This operator sums (MPI) the forces and moments of the drivers that need them, then converts them
+          into accelerations according to the driver motion types.
+
+          YAML example [no option]:
+
+            - force_to_accel_driver
         )EOF";
   }
 

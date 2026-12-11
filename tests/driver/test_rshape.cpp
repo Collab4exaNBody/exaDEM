@@ -27,6 +27,7 @@ under the License.
 #include "driver_test.hpp"
 
 #include <exaDEM/shape_detection_core.hpp>
+#include <exaDEM/shape_reader.hpp>
 
 #include <filesystem>
 #include <map>

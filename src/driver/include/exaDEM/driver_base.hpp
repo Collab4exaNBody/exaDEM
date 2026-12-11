@@ -21,6 +21,7 @@ under the License.
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <exaDEM/driver_params.hpp>
 #include <exaDEM/basic_type.hpp>
 
@@ -108,30 +109,22 @@ struct Surface;
 struct Ball;
 struct RShapeDriver;
 
+/** @brief Driver types, in the DRIVER_TYPE order. */
+using DriverTypes = std::tuple<Cylinder, Surface, Ball, RShapeDriver>;
+static_assert(std::tuple_size_v<DriverTypes> == DRIVER_TYPE_SIZE);
+
 /**
- * @brief Template function to get the DRIVER_TYPE of a given type.
- * @tparam T The type whose DRIVER_TYPE is to be obtained.
- * @return The DRIVER_TYPE corresponding to the type T.
+ * @brief DRIVER_TYPE of a driver type T (UNDEFINED if T is not a driver type).
  */
-template <typename T>
+template <typename T, size_t N = 0>
 constexpr DRIVER_TYPE get_type() {
-  return DRIVER_TYPE::UNDEFINED;
-}
-template <>
-constexpr DRIVER_TYPE get_type<exaDEM::Cylinder>() {
-  return DRIVER_TYPE::CYLINDER;
-}
-template <>
-constexpr DRIVER_TYPE get_type<exaDEM::Surface>() {
-  return DRIVER_TYPE::SURFACE;
-}
-template <>
-constexpr DRIVER_TYPE get_type<exaDEM::Ball>() {
-  return DRIVER_TYPE::BALL;
-}
-template <>
-constexpr DRIVER_TYPE get_type<exaDEM::RShapeDriver>() {
-  return DRIVER_TYPE::RSHAPE;
+  if constexpr (N == DRIVER_TYPE_SIZE) {
+    return DRIVER_TYPE::UNDEFINED;
+  } else if constexpr (std::is_same_v<std::remove_cv_t<T>, std::tuple_element_t<N, DriverTypes>>) {
+    return DRIVER_TYPE(N);
+  } else {
+    return get_type<T, N + 1>();
+  }
 }
 
 /**

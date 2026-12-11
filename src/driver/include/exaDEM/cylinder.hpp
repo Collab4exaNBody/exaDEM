@@ -82,11 +82,14 @@ struct Cylinder {
   CylinderFields fields_;
   MotionType motion_type_;
 
-  /**
-   * @brief Get the type of the driver (in this case, CYLINDER).
-   * @return The type of the driver.
-   */
-  constexpr DRIVER_TYPE get_type() { return DRIVER_TYPE::CYLINDER; }
+  constexpr DRIVER_TYPE get_type() const { return DRIVER_TYPE::CYLINDER; }
+
+  /** @brief Field accessors. */
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Check that an axis is a component mask: exactly one component equal to 0 and the two others equal to 1.
@@ -200,20 +203,6 @@ struct Cylinder {
       }
     }
   }
-
-  /**
-   * @brief Field accessors for position, velocity, forces, and rotation.
-   */
-  // Position getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
-  // Linear velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
-  // Accumulated forces getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
-  // Accumulated moment (torque) getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
-  // Angular velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Compute the direction of the cylinder axis.

@@ -24,42 +24,18 @@ under the License.
 #include <onika/scg/operator_slot.h>
 
 #include <exaDEM/drivers.hpp>
-#include <exaDEM/reduce_rshape_driver.hpp>
 
 namespace exaDEM {
 using namespace onika::scg;
-template <typename T>
-using VectorT = onika::memory::CudaMMVector<T>;
 
 /**
- * @brief Integer accumulator.
+ * @brief Returns 1 if the driver moved further than sqrt(r2_) since its backup, 0 otherwise.
  */
-struct Accumulator {
- private:
-  VectorT<int> data_;  ///< Caller's persistent scratch slot
-
- public:
-  int* __restrict__ get_ptr() {
-    if (data_.empty()) {
-      data_.resize(1);
-    }
-    data_[0] = 0;
-    return data_.data();
-  }
-};
-
-/**
- * @brief Driver displacement overlap handler.
- */
-template <class ParallelExecutionContextFunctor>
 struct DriverDisplOver {
-  ParallelExecutionContextFunctor parallel_execution_context_;  ///< Parallel execution context
-  const double r2_;                                             ///< Squared distance
-  MPI_Comm& comm_;                                              ///< MPI communicator
-  Drivers& bcpd_;                                               ///< Backup drivers
-  const size_t bd_idx_;                                         ///< Backup driver index
-  Driver_params& motion_;                                       ///< Driver Motion reference
-  int* storage_;                                                ///< Result storage pointer
+  const double r2_;        ///< Squared distance
+  Drivers& bcpd_;          ///< Backup drivers
+  const size_t bd_idx_;    ///< Backup driver index
+  Driver_params& motion_;  ///< Driver Motion reference
 
   inline int operator()(exaDEM::Cylinder& a) {
     return 0;  // WARNING should not move
@@ -125,63 +101,35 @@ struct DriverDisplOver {
   }
 
   inline int operator()(exaDEM::RShapeDriver& a) {
-    using onika::cuda::vector_data;
-    exaDEM::RShapeDriver& b = bcpd_.get_typed_driver<exaDEM::RShapeDriver>(bd_idx_);
+    const exaDEM::RShapeDriver& b = bcpd_.get_typed_driver<exaDEM::RShapeDriver>(bd_idx_);
+    const Vec3d& ca = a.fields_.center_;
+    const Vec3d& cb = b.fields_.center_;
+    const Quaternion& qa = a.fields_.quat_;
+    const Quaternion& qb = b.fields_.quat_;
 
-    if ((a.fields_.center_ == b.fields_.center_) && (a.fields_.quat_ == b.fields_.quat_)) {
+    // Early out: |(ca - cb) + (Ra - Rb) v| <= |ca - cb| + 2 sin(theta / 2) |v|, theta angle of qa * conj(qb)
+    const Quaternion dq = qa * get_conjugated(qb);
+    const double sin_half_theta = std::sqrt(dq.x * dq.x + dq.y * dq.y + dq.z * dq.z);
+    const double max_displ = norm(ca - cb) + 2.0 * sin_half_theta * a.max_vertex_norm_;
+    if (max_displ * max_displ < r2_) {
       return 0;
     }
-
-#ifdef ONIKA_CUDA_VERSION
-    size_t size = a.shp_.get_number_of_vertices();
-
-    // translation and no rotation
-    if (a.fields_.quat_ == b.fields_.quat_) {
-      const Vec3d d = a.fields_.center_ - b.fields_.center_;
-      return (dot(d, d) >= r2_);
+    if (sin_half_theta == 0.0) {
+      return 1;  // pure translation: the bound is exact
     }
 
-    const Vec3d* __restrict__ ptr_shp_vertices = vector_data(a.shp_.vertices_);
-    RShapeDriverDisplacementFunctor SVDFunc = {
-        r2_, ptr_shp_vertices, a.fields_.center_, a.fields_.quat_, b.fields_.center_, b.fields_.quat_};
-    ReduceRShapeDriverDisplacementCountFunctor func = {SVDFunc, storage_};
-
-    onika::parallel::ParallelForOptions opts;
-    opts.omp_scheduling = onika::parallel::OMP_SCHED_STATIC;
-    parallel_for(size, func, parallel_execution_context_(), opts);
-    return *storage_;
-#else
-    int sum = 0;
-    // check each vertex
-    auto check_dist = [](Vec3d& v1, Vec3d& v2, double r2) -> bool {
-      Vec3d d = v1 - v2;
-      if (dot(d, d) >= r2) return true;
-      return false;
-    };
-    auto& shp_a = a.shp_;
-    size_t size = shp_a.get_number_of_vertices();
-
-    size_t start(0), end(size);
-    // optimization for big shapes
-    if (size > 100) {
-      int mpi_rank, mpi_size;
-      MPI_Comm_rank(comm_, &mpi_rank);
-      MPI_Comm_size(comm_, &mpi_size);
-      start = (size * mpi_rank) / mpi_size;
-      end = (size * (mpi_rank + 1)) / mpi_size;
-    }
-
-    constexpr double homothety = 1.0;
-#pragma omp parallel for reduction(+ : sum)
-    for (size_t i = start; i < end; i++) {
-      Vec3d va = shp_a.get_vertex(i, a.fields_.center_, homothety, a.fields_.quat_);
-      Vec3d vb = shp_a.get_vertex(i, b.fields_.center_, homothety, b.fields_.quat_);
-      if (check_dist(va, vb, r2_)) {
-        sum++;
+    // Exact check on vertices
+    const Vec3d* __restrict__ vertices = onika::cuda::vector_data(a.shp_.vertices_);
+    const int64_t size = a.shp_.get_number_of_vertices();
+    int over = 0;
+#pragma omp parallel for reduction(max : over)
+    for (int64_t i = 0; i < size; i++) {
+      const Vec3d d = (ca + qa * vertices[i]) - (cb + qb * vertices[i]);
+      if (dot(d, d) >= r2_) {
+        over = 1;
       }
     }
-    return sum;
-#endif
+    return over;
   }
 };
 
@@ -193,8 +141,6 @@ class DriverDisplacementOver : public OperatorNode {
   ADD_SLOT(bool, result, OUTPUT);
   ADD_SLOT(Drivers, drivers, INPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(Drivers, backup_drvs, INPUT, REQUIRED, DocString{"List of backup Drivers"});
-  ADD_SLOT(Accumulator, accumulator_scratch, PRIVATE,
-           DocString{"Persistent scratch buffer for the RShapeDriver displacement accumulator"});
 
  public:
   // -----------------------------------------------
@@ -232,11 +178,11 @@ class DriverDisplacementOver : public OperatorNode {
     Drivers& bcpd_ = *backup_drvs;
     size_t bcpd_size = bcpd_.get_size();
 
-    auto pec_func = [this]() { return this->parallel_execution_context(); };
-
     for (size_t i = 0; i < bcpd_size && local_drivers_displ == 0; i++) {
-      DriverDisplOver<decltype(pec_func)> func = {
-          pec_func, max_dist2, comm, bcpd_, i, drvs.get_motion(i), accumulator_scratch->get_ptr()};
+      if (drvs.type(i) == DRIVER_TYPE::UNDEFINED) {
+        continue;
+      }
+      DriverDisplOver func = {max_dist2, bcpd_, i, drvs.get_motion(i)};
       local_drivers_displ += drvs.apply(i, func);
     }
 
