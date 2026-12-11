@@ -763,12 +763,13 @@ struct shape {
    * @param timestep Current timestep (used in filename).
    * @param center Translation vector of the shape.
    * @param quat Orientation quaternion of the shape.
+   * @param basename File name prefix, the shape name if empty.
    */
-  inline void write_move_paraview(const std::string& path, int timestep, const Vec3d& center,
-                                  const Quaternion& quat) const {
+  inline void write_move_paraview(const std::string& path, int timestep, const Vec3d& center, const Quaternion& quat,
+                                  const std::string& basename = "") const {
     const std::string time = std::to_string(timestep);
     exanb::ldbg << " writting paraview for shape " << this->name_ << " timestep: " << time << std::endl;
-    write_vtk(path + name_ + "_" + time + ".vtk", center, quat, false);
+    write_vtk(path + (basename.empty() ? name_ : basename) + "_" + time + ".vtk", center, quat, false);
   }
 
  private:

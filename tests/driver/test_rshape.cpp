@@ -27,6 +27,7 @@ under the License.
 #include "driver_test.hpp"
 
 #include <exaDEM/shape_detection.hpp>
+#include <exaDEM/shape_reader.hpp>
 #include <exaDEM/stl_mesh_to_driver.hpp>
 
 #include <filesystem>

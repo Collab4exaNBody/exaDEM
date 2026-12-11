@@ -28,7 +28,7 @@ file(GLOB EXADEM_PLUGIN_INCLUDE_DIRS LIST_DIRECTORIES true ${CMAKE_SOURCE_DIR}/s
 
 function(exadem_add_unit_test PluginName TestName)
   set(TargetName exaDEM_test_${PluginName}_${TestName})
-  add_executable(${TargetName} ${CMAKE_CURRENT_SOURCE_DIR}/test_${TestName}.cpp)
+  add_executable(${TargetName} ${CMAKE_CURRENT_SOURCE_DIR}/test_${TestName}.cpp ${ARGN})
   target_include_directories(${TargetName} PRIVATE
     ${CMAKE_SOURCE_DIR}/tests/common
     ${CMAKE_SOURCE_DIR}/src/${PluginName}/include

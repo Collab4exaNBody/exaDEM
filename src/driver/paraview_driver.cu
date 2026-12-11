@@ -57,21 +57,26 @@ class ParaviewDriver : public OperatorNode {
     std::vector<info_ball> balls;
     std::vector<info_surface> surfaces;
     std::vector<info_cylinder> cylinders;
-    for (size_t id = mpi_rank; id < drivers->get_size(); id += mpi_size) {
+    for (size_t id = 0; id < drivers->get_size(); id++) {
       if (drivers->type(id) == DRIVER_TYPE::UNDEFINED) {
         continue;
       }
       const int idx = static_cast<int>(id);
       drivers->apply(idx, [&](auto& drv) {
         using DriverT = std::decay_t<decltype(drv)>;
-        if constexpr (std::is_same_v<DriverT, Ball>) {
-          balls.push_back({idx, drv.fields_.center_, drv.fields_.radius_, drv.fields_.vel_});
-        } else if constexpr (std::is_same_v<DriverT, Surface>) {
-          surfaces.push_back({idx, drv.fields_.normal_, drv.fields_.offset_, drv.fields_.vel_});
-        } else if constexpr (std::is_same_v<DriverT, Cylinder>) {
-          cylinders.push_back({idx, drv.fields_.center_, drv.compute_normal(), drv.fields_.radius_});
-        } else if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
-          drv.shp_.write_move_paraview(path, *timestep, drv.fields_.center_, drv.fields_.quat_);
+        if constexpr (std::is_same_v<DriverT, RShapeDriver>) {
+          if (static_cast<int>(id % mpi_size) == mpi_rank) {
+            drv.shp_.write_move_paraview(path, *timestep, drv.fields_.center_, drv.fields_.quat_,
+                                         drv.shp_.name_ + "_" + std::to_string(idx));
+          }
+        } else if (mpi_rank == 0) {
+          if constexpr (std::is_same_v<DriverT, Ball>) {
+            balls.push_back({idx, drv.fields_.center_, drv.fields_.radius_, drv.fields_.vel_});
+          } else if constexpr (std::is_same_v<DriverT, Surface>) {
+            surfaces.push_back({idx, drv.fields_.normal_, drv.fields_.offset_, drv.fields_.vel_});
+          } else if constexpr (std::is_same_v<DriverT, Cylinder>) {
+            cylinders.push_back({idx, drv.fields_.center_, drv.compute_normal(), drv.fields_.radius_});
+          }
         }
       });
     }

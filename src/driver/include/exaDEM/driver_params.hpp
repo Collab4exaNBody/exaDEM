@@ -29,10 +29,12 @@ under the License.
 
 namespace exaDEM {
 struct Driver_params {
+  static constexpr double no_end_threshold = 1e300; /**< Default motion_end_threshold_: the motion never stops. */
+
   // Common motion stuff
   Vec3d motion_vector_ = {0, 0, 0};
   double motion_start_threshold_ = 0;
-  double motion_end_threshold_ = 1e300;
+  double motion_end_threshold_ = no_end_threshold;
 
   // Motion: Linear
   double const_vel_ = 0;
@@ -232,8 +234,8 @@ struct Driver_params {
     }
 
     if (!is_stationary(motion_type)) {
-      if (motion_start_threshold_ != 0 || motion_end_threshold_ != std::numeric_limits<double>::max()) {
-        if (motion_end_threshold_ != std::numeric_limits<double>::max()) {
+      if (motion_start_threshold_ != 0 || motion_end_threshold_ < no_end_threshold) {
+        if (motion_end_threshold_ < no_end_threshold) {
           out << "Motion duration    : [ " << motion_start_threshold_ << "s , " << motion_end_threshold_ << "s ]"
               << std::endl;
         } else {
@@ -431,7 +433,7 @@ struct convert<exaDEM::Driver_params> {
       return false;
     }
     if (!node["motion_type"]) {
-      color_log::error(function_name, "mmotion_type is missing.", false);
+      color_log::error(function_name, "motion_type is missing.", false);
       return false;
     }
 
@@ -449,18 +451,14 @@ struct convert<exaDEM::Driver_params> {
           color_log::error(function_name, "const_vel is missing.", false);
           return false;
         }
-        if (node["const_vel"]) {
-          v.const_vel_ = node["const_vel"].as<Quantity>().convert();
-        }
+        v.const_vel_ = node["const_vel"].as<Quantity>().convert();
       }
       if (v.input_motion_type_ == exaDEM::MotionType::LINEAR_FORCE_MOTION) {
         if (!node["const_force"]) {
           color_log::error(function_name, "const_force is missing.", false);
           return false;
         }
-        if (node["const_force"]) {
-          v.const_force_ = node["const_force"].as<double>();
-        }
+        v.const_force_ = node["const_force"].as<Quantity>().convert();
       }
     }
     if (is_compressive(v.input_motion_type_)) {
@@ -468,12 +466,12 @@ struct convert<exaDEM::Driver_params> {
         color_log::error(function_name, "sigma is missing.", false);
         return false;
       }
-      v.sigma_ = node["sigma"].as<double>();
+      v.sigma_ = node["sigma"].as<Quantity>().convert();
       if (!node["damprate"]) {
         color_log::error(function_name, "damprate is missing.", false);
         return false;
       }
-      v.damprate_ = node["damprate"].as<double>();
+      v.damprate_ = node["damprate"].as<Quantity>().convert();
     }
     // Tabulation
     if (is_tabulated(v.input_motion_type_)) {
@@ -483,7 +481,7 @@ struct convert<exaDEM::Driver_params> {
       }
       v.tab_time_ = node["time"].as<std::vector<double>>();
       if (!node["positions"]) {
-        color_log::error(function_name, "position is missing.", false);
+        color_log::error(function_name, "positions is missing.", false);
         return false;
       }
       v.tab_pos_ = node["positions"].as<std::vector<exanb::Vec3d>>();
