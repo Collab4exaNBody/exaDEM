@@ -88,7 +88,6 @@ struct InnerBondInteraction {
   /** @brief Get the type of the interaction.
    * [return] The type of the interaction.
    */
-  ONIKA_HOST_DEVICE_FUNC inline uint16_t type() { return pair_.type_; }
   ONIKA_HOST_DEVICE_FUNC inline uint16_t type() const { return pair_.type_; }
 
   /** @brief Get the cell index associated with the interaction.
@@ -128,28 +127,12 @@ struct InnerBondInteraction {
   /** @brief Defines whether an interaction will be reconstructed or not.
    * [return] True if the interaction is persistent, false otherwise.
    */
-  ONIKA_HOST_DEVICE_FUNC bool persistent() { return (*this)[attr::unbroken]; }
-
-  /** @brief Defines whether an interaction will be reconstructed or not.
-   * [return] True if the interaction is persistent, false otherwise.
-   */
   ONIKA_HOST_DEVICE_FUNC bool persistent() const { return (*this)[attr::unbroken]; }
 
   /** @brief Defines whether to skip other interactions.
    * [return] True.
    */
   ONIKA_HOST_DEVICE_FUNC bool ignore_other_interactions() { return true; }
-
-  /**
-   * @brief Displays the Interaction data.
-   */
-  void print() {
-    pair_.print();
-    std::cout << "Friction: " << (*this)[attr::friction] << ", en: " << (*this)[attr::en]
-              << ", tds: " << (*this)[attr::tds] << ", et: " << (*this)[attr::et] << ", dn0: " << (*this)[attr::dn0]
-              << ", weight: " << (*this)[attr::weight] << ", criterion: " << (*this)[attr::criterion] << ")"
-              << std::endl;
-  }
 
   /**
    * @brief Displays the Interaction data.
@@ -166,25 +149,13 @@ struct InnerBondInteraction {
    * @param I The interaction to update from.
    * [return] None.
    */
-  ONIKA_HOST_DEVICE_FUNC void update(InnerBondInteraction& I) { this->fm_ = I.fm_; }
-
-  /** @brief Checks if two interactions are equal.
-   * @param I The interaction to compare with.
-   * [return] True if the interactions are equal, false otherwise.
-   */
-  ONIKA_HOST_DEVICE_FUNC bool operator==(InnerBondInteraction& I) { return (pair_ == I.pair_); }
+  ONIKA_HOST_DEVICE_FUNC void update(const InnerBondInteraction& I) { this->fm_ = I.fm_; }
 
   /** @brief Checks if two interactions are equal.
    * @param I The interaction to compare with.
    * [return] True if the interactions are equal, false otherwise.
    */
   ONIKA_HOST_DEVICE_FUNC bool operator==(const InnerBondInteraction& I) const { return (pair_ == I.pair_); }
-
-  /** @brief Checks if this interaction is less than another interaction.
-   * @param I The interaction to compare with.
-   * [return] True if this interaction is less than the other, false otherwise.
-   */
-  ONIKA_HOST_DEVICE_FUNC bool operator<(InnerBondInteraction& I) { return (pair_ < I.pair_); }
 
   /** @brief Checks if this interaction is less than another interaction.
    * @param I The interaction to compare with.
@@ -207,11 +178,10 @@ struct InnerBondInteraction {
  */
 ONIKA_HOST_DEVICE_FUNC inline Interaction broke_interaction(const InnerBondInteraction& I) {
   assert(I[attr::unbroken] == false);
-  Interaction res;
+  Interaction res;  // weight = 1, moment = 0
   res.pair_ = I.pair_;
   res.pair_.type_ = InteractionTypeId::VertexVertex;
   res[attr::friction] = I[attr::friction];
-  res[attr::moment] = Vec3d{0, 0, 0};
   return res;
 }
 

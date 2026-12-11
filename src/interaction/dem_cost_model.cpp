@@ -16,21 +16,34 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 */
+
+#include <onika/scg/operator.h>
+#include <onika/scg/operator_factory.h>
+#include <onika/scg/operator_slot.h>
+
+// exaNBody
+
 #include <exanb/core/cell_costs.h>
 #include <exanb/core/domain.h>
 #include <exanb/core/grid.h>
 #include <exanb/core/grid_fields.h>
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exanb/core/parallel_grid_algorithm.h>
-#include <onika/scg/operator.h>
-#include <onika/scg/operator_factory.h>
-#include <onika/scg/operator_slot.h>
+
+// exaDEM
 
 #include <exaDEM/interaction/grid_cell_interaction.hpp>
 #include <exaDEM/interaction/interaction.hpp>
 
 namespace exaDEM {
 using namespace exanb;
+// Relative cost of each interaction type (indexed by InteractionTypeId)
+static constexpr double kTypeCost[InteractionTypeId::NTypes] = {
+    1, 3, 5, 4,        // vertex-vertex, vertex-edge, vertex-face, edge-edge
+    1, 1, 1,           // vertex-cylinder, vertex-surface, vertex-ball
+    1, 3, 5, 4, 3, 5,  // rshape driver: vv, ve, vf, ee, ev, fv
+    1};                // inner bond
+
 template <class GridT>
 class DEMCostModel : public OperatorNode {
   ADD_SLOT(GridT, grid, INPUT, REQUIRED);
@@ -42,7 +55,6 @@ class DEMCostModel : public OperatorNode {
     GridT& grid = *(this->grid);
     CellCosts& cell_costs = *(this->cell_costs);
     const int ghost_layers = grid.ghost_layers();
-    std::vector<double> cost_weights;
 
     // Warning: for correctness we only account for inner cells (not ghost
     // cells)
@@ -59,7 +71,7 @@ class DEMCostModel : public OperatorNode {
     const size_t n_cells = grid_cell_count(dims);
     cell_costs.m_costs.resize(n_cells, 0.);
     auto& interactions = ges->m_data;
-    bool skip_interaction = interactions.size() == 0 ? true : false;
+    const bool skip_interaction = interactions.empty();
 
 #pragma omp parallel
     {
@@ -72,21 +84,10 @@ class DEMCostModel : public OperatorNode {
           auto* __restrict__ data = storage.m_data.data();
           size_t size = storage.m_data.size();
           for (size_t j = 0; j < size; j++) {
-            auto type = data[j].type();
-            if (type == 0) I += 1;   // vertex - vertex
-            if (type == 1) I += 3;   // vertex - edge
-            if (type == 2) I += 5;   // vertex - face
-            if (type == 3) I += 4;   // edge - edge
-            if (type == 4) I += 1;   // cylinder
-            if (type == 5) I += 1;   // wall
-            if (type == 6) I += 1;   // balls
-            if (type == 7) I += 1;   // vertex - vertex
-            if (type == 8) I += 3;   // vertex - edge
-            if (type == 9) I += 5;   // vertex - face
-            if (type == 10) I += 4;  // edge - edge
-            if (type == 11) I += 3;  // edge - vertex
-            if (type == 12) I += 5;  // face - vertex
-            if (type == 13) I += 1;  // Inner Bond
+            const auto type = data[j].type();
+            if (type < InteractionTypeId::NTypes) {
+              I += kTypeCost[type];
+            }
           }
         }
         double cost = 3 * N + 1;

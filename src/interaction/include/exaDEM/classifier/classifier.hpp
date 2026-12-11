@@ -288,7 +288,7 @@ struct Classifier {
       std::string msg = "Invalid Type id: " + std::to_string(typeID);
       color_log::error("Classifier::get_info", msg);
     }
-    const unsigned int data_size = data[typed_id].size();
+    const size_t data_size = data[typed_id].size();
     return std::pair<ClassifierContainer<IT>&, size_t>{data[typed_id], data_size};
   }
 
@@ -304,7 +304,7 @@ struct Classifier {
       std::string msg = "Invalid Type id: " + std::to_string(typeID);
       color_log::error("Classifier::get_info", msg);
     }
-    const unsigned int data_size = data[typed_id].size();
+    const size_t data_size = data[typed_id].size();
     return std::pair<const ClassifierContainer<IT>&, size_t>{data[typed_id], data_size};
   }
 

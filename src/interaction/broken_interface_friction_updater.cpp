@@ -40,7 +40,7 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
   ADD_SLOT(Classifier, ic, INPUT_OUTPUT, DocString{"Interaction lists classified according to their types"});
   ADD_SLOT(MultiMatParamsT<ContactParams>, multimat_cp, INPUT, REQUIRED,
            DocString{"List of contact parameters for simulations with multiple materials"});
-  ADD_SLOT(InterfaceManager, im, INPUT_OUTPUT, DocString{""});
+  ADD_SLOT(InterfaceManager, im, INPUT_OUTPUT, DocString{"Interfaces built from the InnerBond interactions"});
   ADD_SLOT(double, physical_time, INPUT, REQUIRED, DocString{"Current physical time."});
 
  public:
@@ -49,7 +49,7 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
         This operator modify the cumulated friction [stored in interfactions] if an interface is broken.
         These interactions will be transformed in VertexVertex interactions [unclassify operator]
 
-        frition = max(friction, mu * fn)
+        friction = min(friction, mu * fn)
 
         YAML example [no option]:
 
@@ -64,7 +64,7 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
     auto [dn_ptr, cp_ptr, fn_ptr, ft_ptr] = ic->contact_state(InteractionTypeId::InnerBondId);
     auto cells = grid->cells();
 
-    // No copy from GPU if the data has not been touuch by the GPU
+    // No copy from GPU if the data has not been touched by the GPU
 #pragma omp parallel for
     for (size_t i = 0; i < interfaces.size(); i++) {
       // If the interface is broken, we need to update the friction of the interactions and break them
@@ -73,6 +73,7 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
         auto type_a = cells[data_view[attr::cell_i][offset]][field::group][data_view[attr::p_i][offset]];
         auto type_b = cells[data_view[attr::cell_j][offset]][field::group][data_view[attr::p_j][offset]];
 
+        const double mu = cp(type_a, type_b).mu_;
         uint8_t* __restrict__ unbroken = data_view[attr::unbroken].data();
         Vec3d* __restrict__ friction = data_view[attr::friction].data();
 
@@ -82,7 +83,6 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
           // Note that broken interactions will be transformed in VertexVertex interactions by the unclassify operator.
           // so we need to use the contact parameters of VertexVertex interactions.
           double ft = norm(ft_ptr[idx]);
-          double mu = cp(type_a, type_b).mu_;
           // ft_threshold depends on the normal force.
           double ft_threshold = mu * norm(fn_ptr[idx]);
 

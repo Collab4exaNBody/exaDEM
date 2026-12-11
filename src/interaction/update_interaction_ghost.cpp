@@ -84,9 +84,6 @@ class UpdateInteractionGhost : public OperatorNode {
 
     const auto& partners = ghost_scheme.m_partner;
     size_t n_procs = partners.size();
-    int my_rank, mpi_size;
-    MPI_Comm_rank(comm, &my_rank);
-    MPI_Comm_size(comm, &mpi_size);
 
     // resize
     manager.rbuf_.resize(n_procs);
@@ -94,8 +91,8 @@ class UpdateInteractionGhost : public OperatorNode {
     manager.send_cell_config_.resize(n_procs);
     manager.recv_cell_config_.resize(n_procs);
 
-    std::vector<int> config_size;
-    config_size.resize(n_procs);
+    std::vector<int> config_size(n_procs, 0);
+    std::vector<MPI_Request> send_requests;
 
     for (size_t proc = 0; proc < n_procs; proc++) {
       auto& send_config = manager.send_cell_config_[proc];
@@ -129,17 +126,14 @@ class UpdateInteractionGhost : public OperatorNode {
 
       // send cell configs
       if (partner.m_particles_to_send > 0) {
-        MPI_Request req1 = MPI_REQUEST_NULL, req2 = MPI_REQUEST_NULL, req3 = MPI_REQUEST_NULL;
         config_size[proc] = static_cast<int>(send_config.size());
-        MPI_Isend(&config_size[proc], 1, MPI_INT, proc, TAG_SIZE, comm, &req1);
+        MPI_Isend(&config_size[proc], 1, MPI_INT, proc, TAG_SIZE, comm, &send_requests.emplace_back());
         if (config_size[proc] > 0) {
-          // send_config: send bytes (count = number_of_bytes)
           MPI_Isend(send_config.data(), static_cast<int>(send_config.size() * sizeof(CellGhostDetails)), MPI_BYTE, proc,
-                    TAG_CONFIG, comm, &req2);
-
-          // payload: sbuf in bytes
-          long long count = static_cast<long long>(manager.sbuf_[proc].size()) * sizeof(exaDEM::PlaceholderInteraction);
-          MPI_Isend(manager.sbuf_[proc].data(), count, MPI_BYTE, proc, TAG_PAYLOAD, comm, &req3);
+                    TAG_CONFIG, comm, &send_requests.emplace_back());
+          const int count = static_cast<int>(manager.sbuf_[proc].size() * sizeof(exaDEM::PlaceholderInteraction));
+          MPI_Isend(manager.sbuf_[proc].data(), count, MPI_BYTE, proc, TAG_PAYLOAD, comm,
+                    &send_requests.emplace_back());
         }
       }
     }
@@ -152,32 +146,25 @@ class UpdateInteractionGhost : public OperatorNode {
 
       // recv cell configs
       if (partner.m_particles_to_receive > 0) {
-        MPI_Request rreq1 = MPI_REQUEST_NULL, rreq2 = MPI_REQUEST_NULL, rreq3 = MPI_REQUEST_NULL;
-        MPI_Status s1, s2, s3;
         int isize = 0;
-
-        MPI_Irecv(&isize, 1, MPI_INT, proc, TAG_SIZE, comm, &rreq1);
-        MPI_Wait(&rreq1, &s1);
-
+        MPI_Recv(&isize, 1, MPI_INT, proc, TAG_SIZE, comm, MPI_STATUS_IGNORE);
         if (isize > 0) {
           recv_config.resize(isize);
-          MPI_Irecv(recv_config.data(), static_cast<int>(recv_config.size() * sizeof(CellGhostDetails)), MPI_BYTE, proc,
-                    TAG_CONFIG, comm, &rreq2);
-          MPI_Wait(&rreq2, &s2);
-
-          // determine overall buffer size from recv_config: use the last entry
+          MPI_Recv(recv_config.data(), static_cast<int>(recv_config.size() * sizeof(CellGhostDetails)), MPI_BYTE, proc,
+                   TAG_CONFIG, comm, MPI_STATUS_IGNORE);
+          // overall buffer size from the last entry
           auto& last = recv_config.back();
-          size_t needed = last.shift_ + last.size_;
-          manager.rbuf_[proc].resize(needed);
-
-          long long count = manager.rbuf_[proc].size() * sizeof(exaDEM::PlaceholderInteraction);
-          MPI_Irecv(manager.rbuf_[proc].data(), count, MPI_BYTE, proc, TAG_PAYLOAD, comm, &rreq3);
-          MPI_Wait(&rreq3, &s3);
+          manager.rbuf_[proc].resize(last.shift_ + last.size_);
+          const int count = static_cast<int>(manager.rbuf_[proc].size() * sizeof(exaDEM::PlaceholderInteraction));
+          MPI_Recv(manager.rbuf_[proc].data(), count, MPI_BYTE, proc, TAG_PAYLOAD, comm, MPI_STATUS_IGNORE);
         }
       }
     }
 
-    // Fill ghost layers with
+    // send buffers (config_size, send_cell_config_, sbuf_) must stay alive until here
+    MPI_Waitall(static_cast<int>(send_requests.size()), send_requests.data(), MPI_STATUSES_IGNORE);
+
+    // Fill ghost layers with the received interactions
 #pragma omp parallel for schedule(dynamic)
     for (size_t proc = 0; proc < n_procs; proc++) {
       auto& buffer = manager.rbuf_[proc];
@@ -200,7 +187,6 @@ class UpdateInteractionGhost : public OperatorNode {
           exaDEM::PlaceholderInteraction& item = buffer[i];
           // update info
           auto& owner = item.pair_.owner();
-          // auto old = owner.cell_;
           owner.cell_ = config.partner_cell_i_;  /// defined by another mpi process (or maybe himself if there are
                                                  /// periodic boundary conditions)
           item.pair_.ghost_ = InteractionPair::PartnerGhost;  // identify this kind of interaction
@@ -221,6 +207,7 @@ class UpdateInteractionGhost : public OperatorNode {
                 if (owner.id_ == ids[p]) {
                   owner.p_ = p;
                   is_idx_exist = true;
+                  break;
                 }
               }
             }
@@ -259,6 +246,7 @@ class UpdateInteractionGhost : public OperatorNode {
                       partner_cell = neigh;
                       partner_p = p;
                       found = true;
+                      break;
                     }
                   }
                 }

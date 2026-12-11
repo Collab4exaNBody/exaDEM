@@ -18,7 +18,6 @@ under the License.
 */
 #pragma once
 
-// #include <ostream>
 #include <onika/math/basic_types.h>
 #include <onika/math/basic_types_stream.h>
 
@@ -68,11 +67,9 @@ struct PlaceholderInteraction {
   // Interaction, InnerBondInteraction ...).
   static constexpr int PlaceholderInteractionPairSize = sizeof(InteractionPair);
   static constexpr int PlaceholderInteractionSize =
-      max_sizeof<exaDEM::Interaction, exaDEM::InnerBondInteraction, exaDEM::InnerBondInteraction>() -
-      PlaceholderInteractionPairSize;
+      max_sizeof<exaDEM::Interaction, exaDEM::InnerBondInteraction>() - PlaceholderInteractionPairSize;
   static_assert(PlaceholderInteractionSize > 0);
   static constexpr size_t MaxAlign = std::max({alignof(Interaction), alignof(InnerBondInteraction)});
-  static_assert(PlaceholderInteractionSize > 0);
 
   // members
   InteractionPair pair_; /**< The InteractionPair structure containing information about the interacting particles and
@@ -94,11 +91,6 @@ struct PlaceholderInteraction {
    * [return] A reference to the driver particle location.
    */
   ONIKA_HOST_DEVICE_FUNC inline ParticleSubLocation& driver() { return j(); }
-
-  /** @brief Get the type of the interaction.
-   * [return] The type of the interaction.
-   */
-  ONIKA_HOST_DEVICE_FUNC inline uint16_t type() { return pair_.type_; }
 
   /** @brief Get the type of the interaction.
    * [return] The type of the interaction.
@@ -147,16 +139,6 @@ struct PlaceholderInteraction {
 
   /** @brief Displays the Interaction data.
    */
-  void print() {
-    if (type() < InteractionTypeId::NTypesParticleParticle) {
-      return this->as<Interaction>().print();
-    } else if (type() == InteractionTypeId::InnerBondId) {
-      return this->as<InnerBondInteraction>().print();
-    }
-  }
-
-  /** @brief Displays the Interaction data.
-   */
   void print() const {
     if (type() < InteractionTypeId::NTypesParticleParticle) {
       this->as<Interaction>().print();
@@ -168,7 +150,7 @@ struct PlaceholderInteraction {
   /** @brief Updates the placeholder interaction data by copying from another interaction.
    * [param in] The PlaceholderInteraction to copy data from.
    */
-  void update(PlaceholderInteraction& in) {
+  void update(const PlaceholderInteraction& in) {
     assert(pair_ == in.pair_);
     std::memcpy(data_, in.data_, PlaceholderInteractionSize * sizeof(uint8_t));
   }
@@ -188,28 +170,6 @@ struct PlaceholderInteraction {
     pair_.print();
     color_log::mpi_error("PlaceholderInteraction::active",
                          "The type value of this interaction is invalid: " + std::to_string(type()));
-    std::exit(EXIT_FAILURE);
-#endif
-    return false;  // default
-  }
-
-  /** @brief Check if the interaction is persistent.
-   * A persistent interaction is an interaction that should be kept in the InteractionManager list even if it is not
-   * active anymore. [return] True if the interaction is persistent, false otherwise.
-   */
-  ONIKA_HOST_DEVICE_FUNC bool persistent() {
-    if (type() < InteractionTypeId::NTypesParticleParticle) {
-      return this->as<Interaction>().persistent();
-    } else if (type() == InteractionTypeId::InnerBondId) {
-      return this->as<InnerBondInteraction>().persistent();
-    }
-#ifndef ONIKA_CUDA_VERSION
-    if (type() == InteractionTypeId::Undefined) {
-      color_log::mpi_error("PlaceholderInteraction::persistent", "The interaction is undefined, please define it.");
-    }
-    pair_.print();
-    color_log::mpi_error("PlaceholderInteraction::persistent",
-                         "The type value of this interaction is invalid: " + std::to_string(static_cast<int>(type())));
     std::exit(EXIT_FAILURE);
 #endif
     return false;  // default
@@ -308,16 +268,11 @@ struct PlaceholderInteraction {
    */
   template <InteractionType IT>
   auto& convert() {
-    if constexpr (IT == InteractionType::ParticleParticle) {
-      return as<Interaction>();
-    } else if constexpr (IT == InteractionType::ParticleDriver) {
-      return as<Interaction>();
-    }
     if constexpr (IT == InteractionType::InnerBond) {
       return as<InnerBondInteraction>();
+    } else {
+      return as<Interaction>();
     }
-    color_log::mpi_error("PlaceholderInteraction::as<InteractionType>",
-                         "Error, no Interaction type is defined for this value of InteractionType");
   }
 
   /** @brief Check if two placeholder interactions are equal.

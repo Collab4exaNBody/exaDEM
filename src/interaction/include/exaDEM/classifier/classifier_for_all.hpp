@@ -21,29 +21,9 @@
 #include <onika/parallel/parallel_execution_context.h>
 #include <onika/parallel/parallel_for.h>
 #include <exaDEM/basic_type.hpp>
+#include <utility>
 
 namespace exaDEM {
-
-/**
- * @brief Namespace for utilities related to tuple manipulation.
- */
-namespace tuple_helper {
-template <size_t... Is>
-struct index {};
-
-template <size_t N, size_t... Is>
-struct gen_seq : gen_seq<N - 1, N - 1, Is...> {};
-
-template <size_t... Is>
-struct gen_seq<0, Is...> : index<Is...> {};
-}  // namespace tuple_helper
-
-struct AnalysisDataPackerNull {
-  template <typename... Args>
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(Args&&... args) const {
-    /* do nothing */
-  }
-};
 
 /**
  * @struct AnalysisDataPacker
@@ -135,10 +115,9 @@ struct WrapperContactLawForAll {
    *
    * @tparam Is Index sequence for unpacking the parameter tuple.
    * @param item Reference to the element from the array.
-   * @param indexes Index sequence to unpack the parameter tuple.
    */
   template <size_t... Is>
-  ONIKA_HOST_DEVICE_FUNC inline void apply(uint64_t i, tuple_helper::index<Is...> indexes) const {
+  ONIKA_HOST_DEVICE_FUNC inline void apply(uint64_t i, std::index_sequence<Is...>) const {
     auto item = data_(i);
     const auto [dn, pos, fn, ft] = kernel_(item, std::get<Is>(params_)...);
     data_.update(i, item);
@@ -150,9 +129,7 @@ struct WrapperContactLawForAll {
    *
    * @param i Index of the element in the array.
    */
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
-    apply(i, tuple_helper::gen_seq<sizeof...(Args)>{});
-  }
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const { apply(i, std::index_sequence_for<Args...>{}); }
 };
 
 /*******************************************/
@@ -177,11 +154,9 @@ struct WrapperForAll {
    * @brief Helper function to apply the kernel function to a single element.
    * @tparam Is Index sequence for unpacking the parameter tuple.
    * @param item Reference to the element from the array.
-   * @param indexes Index sequence to unpack the parameter tuple.
    */
   template <size_t... Is>
-  ONIKA_HOST_DEVICE_FUNC inline void apply(uint64_t i, tuple_helper::index<Is...> indexes) const {
-    // exaDEM::Interaction item = data_(i);
+  ONIKA_HOST_DEVICE_FUNC inline void apply(uint64_t i, std::index_sequence<Is...>) const {
     auto item = data_(i);
     kernel_(i, item, std::get<Is>(params_)...);
   }
@@ -190,9 +165,7 @@ struct WrapperForAll {
    * @brief Functor operator to apply the kernel function to each element in the array.
    * @param i Index of the element in the array.
    */
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
-    apply(i, tuple_helper::gen_seq<sizeof...(Args)>{});
-  }
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const { apply(i, std::index_sequence_for<Args...>{}); }
 };
 
 template <typename ViewT, typename K, typename AnalysisDataPacker, typename... Args>
@@ -230,14 +203,12 @@ namespace exaDEM {
  * @param type The interaction type identifier.
  * @param ic The classifier that manages interaction classification and provides data pointers.
  * @param kernel The kernel functor that defines the contact law to be applied.
- * @param dataPacker A boolean flag that determines whether to use a data packer or a null packer.
  * @param args Additional arguments forwarded to the kernel.
  *
  * @return A `onika::parallel::ParallelExecutionWrapper` that represents the parallel execution of the contact law.
  *
  * The function retrieves interaction data based on the interaction type and runs the kernel
- * in parallel using the specified execution context. Depending on the `dataPacker` flag, it either
- * applies a null data packer or uses a data packer to process interaction data.
+ * in parallel using the specified execution context. Interaction data are stored with an AnalysisDataPacker.
  */
 template <int type, typename Kernel, typename... Args>
 static inline onika::parallel::ParallelExecutionWrapper run_contact_law(

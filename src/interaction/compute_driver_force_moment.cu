@@ -150,21 +150,10 @@ class ComputeForceMomentDriverOp : public OperatorNode {
       }
 
       if (drvs.get_size() > 0) {
-        std::vector<double> pack(drvs.get_size() * 6);
-        for (size_t i = 0; i < drvs.get_size(); i++) {
-          pack[i * 6 + 0] = forces[i].x;
-          pack[i * 6 + 1] = forces[i].y;
-          pack[i * 6 + 2] = forces[i].z;
-          pack[i * 6 + 3] = moments[i].x;
-          pack[i * 6 + 4] = moments[i].y;
-          pack[i * 6 + 5] = moments[i].z;
-        }
-        std::vector<double> unpack(pack.size());
-        MPI_Allreduce(pack.data(), unpack.data(), pack.size(), MPI_DOUBLE, MPI_SUM, *mpi);
-        for (size_t i = 0; i < drvs.get_size(); i++) {
-          forces[i] = {unpack[i * 6 + 0], unpack[i * 6 + 1], unpack[i * 6 + 2]};
-          moments[i] = {unpack[i * 6 + 3], unpack[i * 6 + 4], unpack[i * 6 + 5]};
-        }
+        static_assert(sizeof(Vec3d) == 3 * sizeof(double));
+        const int count = static_cast<int>(3 * drvs.get_size());
+        MPI_Allreduce(MPI_IN_PLACE, forces.data(), count, MPI_DOUBLE, MPI_SUM, *mpi);
+        MPI_Allreduce(MPI_IN_PLACE, moments.data(), count, MPI_DOUBLE, MPI_SUM, *mpi);
       }
 
       // Apply accumulated forces and moments to each driver

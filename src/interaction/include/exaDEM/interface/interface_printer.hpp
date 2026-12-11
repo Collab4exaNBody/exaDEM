@@ -155,7 +155,7 @@ inline void write_pvtp_interface(std::string filename, size_t number_of_files, p
  * This function is used to order the vertices of the faces of the interfaces before writing them in VTP files, to
  * ensure that the faces are correctly displayed in Paraview.
  */
-void order_face_vertices(std::vector<Vec3d>& vertices) {
+inline void order_face_vertices(std::vector<Vec3d>& vertices) {
   if (vertices.size() < 3) {
     return;
   }
@@ -163,19 +163,11 @@ void order_face_vertices(std::vector<Vec3d>& vertices) {
   //  Calculate the Centroid
   Vec3d centroid = {0, 0, 0};
   for (const auto& v : vertices) {
-    centroid.x += v.x;
-    centroid.y += v.y;
-    centroid.z += v.z;
+    centroid += v;
   }
-  centroid.x /= vertices.size();
-  centroid.y /= vertices.size();
-  centroid.z /= vertices.size();
+  centroid = centroid / double(vertices.size());
 
-  Vec3d a = vertices[0] - centroid;
-  Vec3d normal = {0, 0, 1};  // Default value to prevent faillure
-
-  Vec3d b = vertices[1] - centroid;
-  normal = cross(a, b);
+  Vec3d normal = cross(vertices[0] - centroid, vertices[1] - centroid);
   normal = normal / norm(normal);
 
   Vec3d u = (vertices[0] - centroid);
