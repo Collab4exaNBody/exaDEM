@@ -60,10 +60,7 @@ inline void read_drivers(const std::string& filename, Drivers& drivers) {
       driver.initialize(params);
       drivers.add_driver(id, driver, params);
     } else if (type == DRIVER_TYPE::BALL) {
-      // Ball's constructor takes non-const lvalue refs, unlike the other 3 driver types'
-      // aggregate init -- needs a named lvalue, can't bind directly to a temporary.
-      BallFields state = entry["state"].as<BallFields>();
-      Ball driver(state, params.input_motion_type_);
+      Ball driver = {entry["state"].as<BallFields>(), params.input_motion_type_};
       driver.initialize(params);
       drivers.add_driver(id, driver, params);
     } else if (type == DRIVER_TYPE::RSHAPE) {

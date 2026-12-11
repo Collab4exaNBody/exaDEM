@@ -178,9 +178,9 @@ struct RShapeDriver {
     this->shp_.name_ = full_name.filename();
     // motion type
     if (!is_valid_motion_type(motion_type_, rshape_valid_motion_types)) {
-      std::exit(EXIT_FAILURE);
+      color_log::error("RShape::initialize", "Invalid Motion Type.");
     } else if (!motion.check_motion_coherence(motion_type_)) {
-      std::exit(EXIT_FAILURE);
+      color_log::error("RShape::initialize", "Invalid Motion.");
     } else if (fields_.mass_ <= 0.0) {
       color_log::error("RShape::initialize", "Please, define a positive mass.");
     }
@@ -424,20 +424,11 @@ struct RShapeDriver {
    */
   inline bool stationary() const { return is_stationary(motion_type_) && (fields_.vrot_ == Vec3d{0, 0, 0}); }
 
-  /** @brief Dump driver information to a stream.
-   * @param motion The motion parameters of the driver to include in the dump.
-   * @param id The identifier of the driver (for labeling in the output).
-   * @param path The directory path where the shape file should be written.
-   * @param stream The output stream to write the YAML information to.
+  /**
+   * @brief Write the rshape state as a YAML flow map.
    */
-  void dump_op(const Driver_params& motion, int id, std::string path, std::stringstream& stream) {
-    std::string filename = path + shp_.name_ + ".shp";
-    stream << "  - register_rshape:" << std::endl;
-    stream << "     id: " << id << std::endl;
-    stream << "     filename: " << filename << std::endl;
-    stream << "     minkowski: " << shp_.minkowski() << std::endl;
-    stream << "     state: {";
-    stream << "center: [" << fields_.center_ << "]";
+  void dump_state(std::stringstream& stream) const {
+    stream << "{ center: [" << fields_.center_ << "]";
     stream << ", vel: [" << fields_.vel_ << "]";
     stream << ", vrot: [" << fields_.vrot_ << "]";
     if (fields_.surface_ > 0) {
@@ -449,45 +440,30 @@ struct RShapeDriver {
     stream << ", quat: [" << fields_.quat_.w << "," << fields_.quat_.x << "," << fields_.quat_.y << ","
            << fields_.quat_.z << "]";
     if (is_force_motion(motion_type_)) {
-      stream << ",mass: " << fields_.mass_;
+      stream << ", mass: " << fields_.mass_;
     }
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream);
+    stream << " }";
+  }
+
+  /** @brief Write the rshape and its shape file (path + name + .shp), header/indent as in dump_driver. */
+  void dump(const std::string& header, int indent, const Driver_params& motion, int id, const std::string& path,
+            std::stringstream& stream) const {
+    const std::string filename = path + shp_.name_ + ".shp";
+    dump_driver(*this, header, indent, motion, id, stream, [&](const std::string& pad) {
+      stream << pad << "filename: " << filename << std::endl;
+      stream << pad << "minkowski: " << shp_.minkowski() << std::endl;
+    });
     write_shp(shp_, filename);
   }
 
-  /**
-   * @brief Write R-Shape data into a stream, in the plain drivers: storage format (see
-   * dump_drivers/read_drivers), as opposed to dump_op()'s register_rshape: operator form.
-   * @param motion The motion parameters of the driver to include in the dump.
-   * @param id The identifier of the driver (for labeling in the output).
-   * @param path The directory path where the shape file should be written.
-   * @param stream The output stream to write the YAML information to.
-   */
-  void dump_data(const Driver_params& motion, int id, std::string path, std::stringstream& stream) {
-    std::string filename = path + shp_.name_ + ".shp";
-    stream << "  - type: RSHAPE" << std::endl;
-    stream << "    id: " << id << std::endl;
-    stream << "    filename: " << filename << std::endl;
-    stream << "    minkowski: " << shp_.minkowski() << std::endl;
-    stream << "    state: {";
-    stream << "center: [" << fields_.center_ << "]";
-    stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]";
-    if (fields_.surface_ > 0) {
-      stream << ", surface: " << fields_.surface_;
-    }
-    if (fields_.drive_by_mom_) {
-      stream << ", moment: [" << fields_.applied_mom_ << "], inertia: [" << fields_.inertia_ << "]";
-    }
-    stream << ", quat: [" << fields_.quat_.w << "," << fields_.quat_.x << "," << fields_.quat_.y << ","
-           << fields_.quat_.z << "]";
-    if (is_force_motion(motion_type_)) {
-      stream << ",mass: " << fields_.mass_;
-    }
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream, 4);
-    write_shp(shp_, filename);
+  /** @brief Write the rshape as a register_rshape operator (see write_op_drivers). */
+  void dump_op(const Driver_params& motion, int id, const std::string& path, std::stringstream& stream) const {
+    dump("register_rshape:", 5, motion, id, path, stream);
+  }
+
+  /** @brief Write the rshape in the drivers: storage format (see dump_drivers/read_drivers). */
+  void dump_data(const Driver_params& motion, int id, const std::string& path, std::stringstream& stream) const {
+    dump("type: RSHAPE", 4, motion, id, path, stream);
   }
 };
 
@@ -497,12 +473,3 @@ struct DriverProperty<RShapeDriver> {
   static constexpr bool use_quaternion = true;
 };
 }  // namespace exaDEM
-
-namespace onika {
-namespace memory {
-template <>
-struct MemoryUsage<exaDEM::RShapeDriver> {
-  static inline size_t memory_bytes(const exaDEM::RShapeDriver& obj) { return onika::memory::memory_bytes(&obj); }
-};
-}  // namespace memory
-}  // namespace onika

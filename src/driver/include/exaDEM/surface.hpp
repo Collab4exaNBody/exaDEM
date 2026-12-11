@@ -130,36 +130,25 @@ struct Surface {
   }
 
   /**
-   * @brief Write surface data into a stream.
+   * @brief Write the surface state as a YAML flow map.
    */
-  inline void dump_op(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - register_surface:" << std::endl;
-    stream << "     id: " << id << std::endl;
-    stream << "     state: {offset: " << fields_.offset_;
+  void dump_state(std::stringstream& stream) const {
+    stream << "{ offset: " << fields_.offset_;
     stream << ", center: [" << fields_.center_ << "]";
     stream << ", normal: [" << fields_.normal_ << "]";
     stream << ", vel: [" << fields_.vel_ << "]";
     stream << ", vrot: [" << fields_.vrot_ << "]";
-    stream << ", surface: " << fields_.surface_;
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream);
+    stream << ", surface: " << fields_.surface_ << " }";
   }
 
-  /**
-   * @brief Write surface data into a stream, in the plain drivers: storage format (see
-   * dump_drivers/read_drivers), as opposed to dump_op()'s register_surface: operator form.
-   */
-  inline void dump_data(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - type: SURFACE" << std::endl;
-    stream << "    id: " << id << std::endl;
-    stream << "    state: {offset: " << fields_.offset_;
-    stream << ", center: [" << fields_.center_ << "]";
-    stream << ", normal: [" << fields_.normal_ << "]";
-    stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]";
-    stream << ", surface: " << fields_.surface_;
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream, 4);
+  /** @brief Write the surface as a register_surface operator (see write_op_drivers). */
+  void dump_op(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "register_surface:", 5, motion, id, stream);
+  }
+
+  /** @brief Write the surface in the drivers: storage format (see dump_drivers/read_drivers). */
+  void dump_data(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "type: SURFACE", 4, motion, id, stream);
   }
 
   /**
@@ -387,12 +376,3 @@ struct DriverProperty<Surface> {
   static constexpr bool use_quaternion = false;
 };
 }  // namespace exaDEM
-
-namespace onika {
-namespace memory {
-template <>
-struct MemoryUsage<exaDEM::Surface> {
-  static inline size_t memory_bytes(const exaDEM::Surface& obj) { return onika::memory::memory_bytes(obj); }
-};
-}  // namespace memory
-}  // namespace onika

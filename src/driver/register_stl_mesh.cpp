@@ -25,6 +25,7 @@ under the License.
 
 #include <exaDEM/drivers.hpp>
 #include <exaDEM/shape.hpp>
+#include <exaDEM/shape_reader.hpp>
 #include <exaDEM/stl_mesh_to_driver.hpp>
 
 namespace exaDEM {
