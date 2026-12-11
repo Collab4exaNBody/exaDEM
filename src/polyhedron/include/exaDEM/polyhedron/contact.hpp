@@ -269,7 +269,7 @@ struct ContactLawDriverFunc {
       EXADEM_CU_ATOMIC_ADD(cell[field::fz][p], f.z);
 
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
     } else {
       item.reset();
@@ -377,7 +377,7 @@ struct ContactLawRShapeDriverFunc {
         EXADEM_CU_ATOMIC_ADD(cell[field::fy][pi.p_], f.y);
         EXADEM_CU_ATOMIC_ADD(cell[field::fz][pi.p_], f.z);
         if (need_forces(driver.motion_type_)) {
-          EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+          EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
         }
       }
 
@@ -397,7 +397,7 @@ struct ContactLawRShapeDriverFunc {
         EXADEM_CU_ATOMIC_ADD(cell[field::fz][pi.p_], -f.z);
         item[attr::friction] = -item[attr::friction];
         if (need_forces(driver.motion_type_)) {
-          EXADEM_CU_ATOMIC_ADD(driver.forces(), f);
+          EXADEM_CU_ADD_AGGREGATED(driver.forces(), f);
         }
       }
     } else {
