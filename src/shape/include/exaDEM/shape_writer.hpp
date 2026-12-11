@@ -19,11 +19,9 @@ under the License.
 #pragma once
 #include <exanb/core/particle_type_id.h>
 
-#include <cassert>
 #include <exaDEM/shapes.hpp>
 #include <filesystem>
 #include <fstream>
-#include <regex>
 
 namespace exaDEM {
 /**

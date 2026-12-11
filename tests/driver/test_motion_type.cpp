@@ -86,7 +86,7 @@ UNIT_TEST(driver_type_traits) {
   static_assert(get_type<Surface>() == DRIVER_TYPE::SURFACE);
   static_assert(get_type<Ball>() == DRIVER_TYPE::BALL);
   static_assert(get_type<RShapeDriver>() == DRIVER_TYPE::RSHAPE);
-  static_assert(get_type<UndefinedDriver>() == DRIVER_TYPE::UNDEFINED);
+  static_assert(get_type<int>() == DRIVER_TYPE::UNDEFINED);
   // the driver type is the index of the driver vector in Drivers::data_
   static_assert(DRIVER_TYPE::CYLINDER == 0 && DRIVER_TYPE::SURFACE == 1 && DRIVER_TYPE::BALL == 2 &&
                 DRIVER_TYPE::RSHAPE == 3 && DRIVER_TYPE_SIZE == 4);

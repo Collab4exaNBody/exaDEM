@@ -22,7 +22,6 @@ under the License.
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exanb/core/parallel_grid_algorithm.h>
 #include <exanb/core/grid.h>
-#include <memory>
 #include <mpi.h>
 #include <filesystem>  // C++17
 

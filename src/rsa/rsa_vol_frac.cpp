@@ -31,8 +31,6 @@ under the License.
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
-#include <ctime>
-#include <numeric>
 #include <string>
 
 // exaDEM stuff

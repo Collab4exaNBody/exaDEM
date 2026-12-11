@@ -28,8 +28,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 #include <onika/string_utils.h>
 
-#include <cstdlib>
-
 // exanb
 
 #include <exanb/compute/compute_pair_optional_args.h>
@@ -42,9 +40,7 @@ under the License.
 #include <exaDEM/shapes.hpp>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
-#include <vector>
 
 namespace exaDEM {
 using namespace exanb;

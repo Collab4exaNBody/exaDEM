@@ -24,15 +24,12 @@ under the License.
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
-#include <array>
-#include <cassert>
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/interaction/inner_bond_interaction.hpp>
 #include <exaDEM/interface/interface.hpp>
 #include <exaDEM/polyhedron/broken_interface_contacts.hpp>
 #include <exaDEM/polyhedron/vertices.hpp>
 #include <exaDEM/shapes.hpp>
-#include <vector>
 
 namespace exaDEM {
 using namespace exanb;

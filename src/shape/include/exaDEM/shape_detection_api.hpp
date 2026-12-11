@@ -18,7 +18,6 @@ under the License.
  */
 #pragma once
 
-#include <math.h>
 #include <onika/math/basic_types.h>
 #include <onika/math/basic_types_operators.h>
 

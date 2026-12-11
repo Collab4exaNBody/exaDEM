@@ -24,7 +24,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 
 #include <exaDEM/shapes.hpp>
-#include <random>
 
 namespace exaDEM {
 using namespace exanb;
