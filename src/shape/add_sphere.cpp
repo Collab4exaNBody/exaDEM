@@ -31,9 +31,9 @@ using namespace exanb;
 class AddShapeSphereOperator : public OperatorNode {
   ADD_SLOT(shapes, shapes_collection, INPUT_OUTPUT, DocString{"Collection of shapes"});
   ADD_SLOT(ParticleTypeMap, particle_type_map, INPUT_OUTPUT);
-  ADD_SLOT(double, length, INPUT, 1.0, DocString{"Define sphere length. "});
   ADD_SLOT(std::string, name, INPUT, "sphere", DocString{"Set Shape name."});
-  ADD_SLOT(double, minkowski, INPUT, 0.01, DocString{"Set Minkowski value."});
+  ADD_SLOT(double, minkowski, INPUT, OPTIONAL, DocString{"Sphere radius (Minkowski radius). Default: 0.01."});
+  ADD_SLOT(double, length, INPUT, OPTIONAL, DocString{"Sphere diameter, alternative to minkowski."});
 
  public:
   inline std::string documentation() const override final {
@@ -45,13 +45,29 @@ class AddShapeSphereOperator : public OperatorNode {
 					- add_sphere:
              name: MySphere
              minkowski: 0.0001
+
+					- add_sphere:
+             name: MySphere
+             length: 0.0002
     )EOF";
   }
 
   inline void execute() override final {
     auto& ptm = *particle_type_map;
-    lout << "Add Shape= " << *name << std::endl;
-    shape shp = basic_shape::create_sphere(*name, *minkowski);
+    if (minkowski.has_value() && length.has_value()) {
+      color_log::error("add_sphere", "Define either minkowski (radius) or length (diameter), not both.");
+    }
+    double radius = 0.01;
+    if (minkowski.has_value()) {
+      radius = *minkowski;
+    } else if (length.has_value()) {
+      radius = 0.5 * (*length);
+    }
+    if (radius <= 0.0) {
+      color_log::error("add_sphere", "The sphere radius must be strictly positive.");
+    }
+    lout << "Add Shape: " << *name << " radius: " << radius << std::endl;
+    shape shp = basic_shape::create_sphere(*name, radius);
     register_shape(ptm, *shapes_collection, shp);
   };
 };

@@ -163,7 +163,7 @@ class RestartNode : public OperatorNode {
     lout << "=================================================" << std::endl;
 
     if (!shp_file.empty()) {
-      std::vector<shape> list_of_shapes = exaDEM::read_shps(shp_file.string(), false, false);
+      std::vector<shape> list_of_shapes = exaDEM::read_shps(shp_file.string(), false);
       exaDEM::register_shapes(*particle_type_map, *shapes_collection, list_of_shapes);
       for (const auto& [name, type] : *particle_type_map) {
         lout << "Shape[" << type << "] is " << name << std::endl;

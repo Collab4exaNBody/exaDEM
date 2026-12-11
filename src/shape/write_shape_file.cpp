@@ -27,7 +27,6 @@ under the License.
 
 #include <exaDEM/shape_writer.hpp>
 #include <exaDEM/shapes.hpp>
-#include <iomanip>
 
 namespace exaDEM {
 using namespace exanb;
@@ -59,9 +58,6 @@ class WriteShapeFileOperator : public OperatorNode {
     MPI_Comm_rank(*mpi, &rank);
     // same data for all mpi processes
     if (rank == 0) {
-      // define paths
-      std::stringstream stream;
-      stream << std::setprecision(16);
       std::string dir = *dir_name + "/CheckpointFiles/";
       std::string filepath = dir + *filename;
       lout << "Write shapes into: " << filepath << std::endl;

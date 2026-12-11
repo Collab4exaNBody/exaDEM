@@ -344,7 +344,7 @@ struct ConfReader {
         read_particles(file);
       } else if (key == "shapeFile") {
         input >> shapeFile;
-        auto s = exaDEM::read_shps(shapeFile, false);
+        auto s = exaDEM::read_shps(shapeFile);
         exaDEM::register_shapes(ptm, shps, s);
       } else if (key == "Interactions") {
         input >> n_interactions;

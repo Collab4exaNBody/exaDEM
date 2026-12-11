@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "OBB.hpp"
+#include "obb_fit.hpp"
 
 /**
  * This is simply an OBB with some additional data
@@ -116,8 +117,8 @@ class OBBtree {
     if (OBBs.size() <= 1) {
       return;
     } else if (OBBs.size() == 2) {
-      first_OBBs.push_back(OBBs[0]);
-      second_OBBs.push_back(OBBs[1]);
+      first_OBBs.push_back(std::move(OBBs[0]));
+      second_OBBs.push_back(std::move(OBBs[1]));
       return;
     }
 
@@ -133,6 +134,7 @@ class OBBtree {
 
     // project onto this axis
     std::vector<std::pair<double, size_t>> proj;
+    proj.reserve(OBBs.size());
     for (size_t i = 0; i < OBBs.size(); i++) {
       proj.push_back(std::make_pair(exanb::dot(OBBs[i].obb.center, u), i));
     }
@@ -142,121 +144,40 @@ class OBBtree {
     std::sort(proj.begin(), proj.end());
 
     // distribute
+    // OBBs is consumed: bundles are moved, not copied
     size_t half = proj.size() / 2;
+    first_OBBs.reserve(half);
+    second_OBBs.reserve(proj.size() - half);
     for (size_t i = 0; i < half; i++) {
-      first_OBBs.push_back(OBBs[proj[i].second]);
+      first_OBBs.push_back(std::move(OBBs[proj[i].second]));
     }
     for (size_t i = half; i < proj.size(); i++) {
-      second_OBBs.push_back(OBBs[proj[i].second]);
+      second_OBBs.push_back(std::move(OBBs[proj[i].second]));
     }
+  }
+
+  // Calls f(point) on every point of the bundles.
+  static auto for_each_point(const std::vector<OBBbundle<T>>& OBBs) {
+    return [&OBBs](auto&& f) {
+      for (const auto& bundle : OBBs) {
+        for (const auto& p : bundle.points) {
+          f(p);
+        }
+      }
+    };
   }
 
   // Build the covariance matrix with the points in OBB bundles
-  static exanb::Mat3d getCovarianceMatrix(std::vector<OBBbundle<T>>& OBBs) {
-    exanb::Vec3d mu{0.0, 0.0, 0.0};
-    exanb::Mat3d C;
-
-    // loop over the points to find the mean point
-    // location
-    size_t nbP = 0;
-    for (size_t io = 0; io < OBBs.size(); io++) {
-      for (size_t p = 0; p < OBBs[io].points.size(); p++) {
-        mu += OBBs[io].points[p];
-        nbP++;
-      }
-    }
-
-    if (nbP == 0) {
-      std::cerr << "@OBBtree::getCovarianceMatrix, no points in the OBBs!!\n";
-      return C;
-    }
-    mu /= (double)nbP;
-
-    // loop over the points again to build the
-    // covariance matrix.  Note that we only have
-    // to build terms for the upper trianglular
-    // portion since the matrix is symmetric
-    double cxx = 0.0, cxy = 0.0, cxz = 0.0, cyy = 0.0, cyz = 0.0, czz = 0.0;
-
-    for (size_t io = 0; io < OBBs.size(); io++) {
-      for (size_t p = 0; p < OBBs[io].points.size(); p++) {
-        exanb::Vec3d pt = OBBs[io].points[p];
-        cxx += pt.x * pt.x - mu.x * mu.x;
-        cxy += pt.x * pt.y - mu.x * mu.y;
-        cxz += pt.x * pt.z - mu.x * mu.z;
-        cyy += pt.y * pt.y - mu.y * mu.y;
-        cyz += pt.y * pt.z - mu.y * mu.z;
-        czz += pt.z * pt.z - mu.z * mu.z;
-      }
-    }
-
-    // now build the covariance matrix
-    C.m11 = cxx;
-    C.m12 = cxy;
-    C.m13 = cxz;
-    C.m21 = cxy;
-    C.m22 = cyy;
-    C.m23 = cyz;
-    C.m31 = cxz;
-    C.m32 = cyz;
-    C.m33 = czz;
-
-    return C;
+  static exanb::Mat3d getCovarianceMatrix(const std::vector<OBBbundle<T>>& OBBs) {
+    return exaDEM::covariance_matrix(for_each_point(OBBs));
   }
 
-  static OBB fitOBB(std::vector<OBBbundle<T>>& OBBs, double radius = 0.0) {
-    OBB fittedObb;
+  static OBB fitOBB(const std::vector<OBBbundle<T>>& OBBs, double radius = 0.0) {
     if (OBBs.empty()) {
       std::cerr << "@OBBtree::fitOBB, OBBs is empty!!\n";
-      return fittedObb;
+      return OBB();
     }
-
-    // compute the covariance matrix
-    exanb::Mat3d C = OBBtree::getCovarianceMatrix(OBBs);
-
-    // ==== set the OBB parameters from the covariance matrix
-    // extract the eigenvalues and eigenvectors from C
-    exanb::Vec3d eigvec[3];
-    double eigval[3];
-    exanb::symmetric_matrix_eigensystem(C, eigvec, eigval);
-
-    // find the right, up and forward vectors from the eigenvectors
-    // (order does not matter here, only orthonormality does)
-    exanb::Vec3d r = eigvec[0];
-    exanb::Vec3d u = eigvec[1];
-    exanb::Vec3d f = eigvec[2];
-    r = r / exanb::norm(r);
-    u = u / exanb::norm(u);
-    f = f / exanb::norm(f);
-
-    // now build the bounding box extents in the rotated frame
-    exanb::Vec3d minim{1e20, 1e20, 1e20}, maxim{-1e20, -1e20, -1e20};
-    for (size_t io = 0; io < OBBs.size(); io++) {
-      for (size_t p = 0; p < OBBs[io].points.size(); p++) {
-        exanb::Vec3d p_prime{exanb::dot(r, OBBs[io].points[p]), exanb::dot(u, OBBs[io].points[p]),
-                             exanb::dot(f, OBBs[io].points[p])};
-        if (minim.x > p_prime.x) minim.x = p_prime.x;
-        if (minim.y > p_prime.y) minim.y = p_prime.y;
-        if (minim.z > p_prime.z) minim.z = p_prime.z;
-        if (maxim.x < p_prime.x) maxim.x = p_prime.x;
-        if (maxim.y < p_prime.y) maxim.y = p_prime.y;
-        if (maxim.z < p_prime.z) maxim.z = p_prime.z;
-      }
-    }
-
-    // set the center of the OBB to be the average of the
-    // minimum and maximum, and the extents be half of the
-    // difference between the minimum and maximum
-    const exanb::Vec3d half_sum = 0.5 * (maxim + minim);
-    fittedObb.center = r * half_sum.x + u * half_sum.y + f * half_sum.z;
-    fittedObb.e1 = r;
-    fittedObb.e2 = u;
-    fittedObb.e3 = f;
-    fittedObb.extent = 0.5 * (maxim - minim);
-
-    fittedObb.enlarge(radius);  // Add the Minkowski radius
-
-    return fittedObb;
+    return exaDEM::fit_obb(for_each_point(OBBs), radius);
   }
 
   // Warning: never call the following recursive function with empty OBBs

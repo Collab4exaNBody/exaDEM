@@ -284,6 +284,32 @@ UNIT_TEST(rescale) {
   CHECK_VEC3_NEAR(shp2.obb_.extent, (Vec3d{1.1, 1.1, 1.1}), 1e-10);
 }
 
+UNIT_TEST(rescale_updates_face_areas_and_obbs) {
+  shape shp = exaDEM::basic_shape::create_cube("cube", 1.0, 0.0);
+  shp.rescale(2.0, true);
+  for (int f = 0; f < shp.get_number_of_faces(); f++) {
+    CHECK_NEAR(shp.get_face_area(f), 4.0, 1e-10);
+    auto [ids, n] = shp.get_face(f);
+    for (int i = 0; i < n; i++) {
+      CHECK(contains(shp.obb_faces_[f], shp.get_vertex(ids[i])));
+    }
+  }
+  for (int e = 0; e < shp.get_number_of_edges(); e++) {
+    auto [a, b] = shp.get_edge(e);
+    CHECK(contains(shp.obb_edges_[e], shp.get_vertex(a)));
+    CHECK(contains(shp.obb_edges_[e], shp.get_vertex(b)));
+  }
+}
+
+UNIT_TEST(rescale_without_volume) {
+  // a mesh (RShape driver) has no volume: rescaling must keep it to 0
+  shape shp = make_tetrahedron();
+  shp.volume_ = 0.0;
+  shp.rescale(3.0, false);
+  CHECK_NEAR(shp.volume_, 0.0, 0.0);
+  CHECK_NEAR(shp.get_face_area(0), 4.5, 1e-10);
+}
+
 UNIT_TEST(deform) {
   shape shp = exaDEM::basic_shape::create_cube("cube", 1.0, 0.0);
   shp.deform({2, 3, 4});
@@ -295,6 +321,7 @@ UNIT_TEST(deform) {
   CHECK_NEAR(ext[0], 1.0, 1e-10);
   CHECK_NEAR(ext[1], 1.5, 1e-10);
   CHECK_NEAR(ext[2], 2.0, 1e-10);
+  CHECK_NEAR(shp.get_face_area(0), 6.0, 1e-10);  // bottom face: 2 x 3
 }
 
 UNIT_TEST(identify_face) {
@@ -339,7 +366,8 @@ UNIT_TEST(prepro_obb_follow_the_particle) {
     const Vec3d v = shp.get_vertex(i, center, 1.0, Q);
     CHECK_VEC3_NEAR(scratch[i], v, tol);
     CHECK_VEC3_NEAR(shp.obb_vertices_[i].center, v, tol);
-    CHECK(shp.obb_vertices_[i].extent.x >= shp.minkowski());
+    // the Minkowski radius is added once
+    CHECK_VEC3_NEAR(shp.obb_vertices_[i].extent, (Vec3d{0.1, 0.1, 0.1}), tol);
   }
   for (int e = 0; e < shp.get_number_of_edges(); e++) {
     auto [a, b] = shp.get_edge(e);
@@ -441,6 +469,13 @@ UNIT_TEST(cube_volume_and_inertia) {
   CHECK_VEC3_NEAR(rounded.obb_.extent, (Vec3d{0.6, 0.6, 0.6}), 1e-10);
 }
 
+UNIT_TEST(rounded_cube_inertia) {
+  // reference: Monte Carlo integration over the Minkowski sum of the cube (c = 1) and a ball (r = 0.3)
+  const shape cube = exaDEM::basic_shape::create_cube("cube", 1.0, 0.3);
+  CHECK_NEAR(cube.inertia_on_mass_.x, 0.3903, 2e-4);
+  CHECK_NEAR(cube.inertia_on_mass_.y, cube.inertia_on_mass_.x, 0.0);
+}
+
 UNIT_TEST(tetrahedron_topology) {
   shape shp = make_tetrahedron();
   shp.shift_vertices({0.25, 0.25, 0.25});  // recentered on its center of mass for the orientation check
@@ -469,6 +504,15 @@ UNIT_TEST(rice) {
   CHECK_NEAR(rice.volume_, M_PI * r * r * c + 4.0 / 3.0 * M_PI * r * r * r, tol);
   CHECK(rice.inertia_on_mass_.x < rice.inertia_on_mass_.y);  // easier to roll than to tumble
   CHECK_NEAR(rice.inertia_on_mass_.y, rice.inertia_on_mass_.z, 0.0);
+}
+
+UNIT_TEST(rice_inertia) {
+  // reference: Monte Carlo integration over the capsule (c = 2, r = 0.5)
+  const shape rice = exaDEM::basic_shape::create_rice("rice", 2.0, 0.5);
+  CHECK_NEAR(rice.inertia_on_mass_.y, 0.6658, 5e-4);
+  CHECK_NEAR(rice.inertia_on_mass_.x,
+             0.5 * 0.5 * (0.5 * M_PI * 2.0 + 0.4 * 4.0 / 3.0 * M_PI * 0.5) / (M_PI * 2.0 + 4.0 / 3.0 * M_PI * 0.5),
+             1e-12);
 }
 
 UNIT_TEST(rice_without_length_is_a_sphere) {

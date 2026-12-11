@@ -26,7 +26,7 @@ under the License.
 //           x = -1   x = 0   x = 1
 #include "driver_test.hpp"
 
-#include <exaDEM/shape_detection_core.hpp>
+#include <exaDEM/shape_detection.hpp>
 
 #include <filesystem>
 #include <map>
@@ -64,10 +64,7 @@ shape make_mesh(const std::string& name = "mesh4") {
   shp.add_face({3, 4, 7, 6});
   shp.add_face({4, 5, 8, 7});
   shp.compute_offset_faces();
-  shp.compute_face_areas();
-  shp.obb_ = build_obb_from_shape(shp);
-  shp.pre_compute_obb_edges(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
-  shp.pre_compute_obb_faces(Vec3d{0, 0, 0}, Quaternion{1, 0, 0, 0});
+  shp.finalize();
   return shp;
 }
 

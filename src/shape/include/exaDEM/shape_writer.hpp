@@ -22,6 +22,8 @@ under the License.
 #include <exaDEM/shapes.hpp>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 
 namespace exaDEM {
 /**
@@ -49,7 +51,8 @@ inline void write_shp(const shape& shp, std::stringstream& output) {
   }
   output << "ne " << n_edges << std::endl;
   for (int i = 0; i < n_edges; i++) {
-    output << shp.edges_[2 * i] << " " << shp.edges_[2 * i + 1] << std::endl;
+    auto [a, b] = shp.get_edge(i);
+    output << a << " " << b << std::endl;
   }
   output << "nf " << n_faces << std::endl;
   for (int i = 0; i < n_faces; i++) {
@@ -79,11 +82,11 @@ inline void write_shp(const shape& shp, std::stringstream& output) {
  * @param shp      Input shape to serialize.
  * @param filename Path to the output file.
  */
-inline void write_shp(const shape& shp, std::string filename) {
+inline void write_shp(const shape& shp, const std::string& filename) {
   std::stringstream stream;
   stream.precision(16);
   write_shp(shp, stream);
-  std::ofstream file(filename.c_str());
+  std::ofstream file(filename);
   if (!file.is_open()) {
     throw std::runtime_error("Failed to open file: " + filename);
   }
@@ -97,25 +100,22 @@ inline void write_shp(const shape& shp, std::string filename) {
  * @param filename The output file path.
  * @param precision The numeric precision for floating-point output (default 16).
  */
-inline void write_shps(shapes& shps, std::string filename, int precision = 16) {
+inline void write_shps(const shapes& shps, const std::string& filename, int precision = 16) {
   std::stringstream stream;
   stream << std::setprecision(precision);
   // creating directory if it does not already exist
   const std::filesystem::path fspath(filename);
-  std::filesystem::create_directories(fspath.parent_path());
-  // open output file
+  if (fspath.has_parent_path()) {
+    std::filesystem::create_directories(fspath.parent_path());
+  }
   std::ofstream outFile(filename);
   if (!outFile) {
-    std::cerr << "[write_shapes, ERROR] Impossible to create the output file: " << filename << std::endl;
-    std::exit(EXIT_FAILURE);
+    color_log::error("write_shps", "Impossible to create the output file: " + filename);
+    return;
   }
-  // fill stream with shape data
   for (size_t i = 0; i < shps.size(); i++) {
-    const shape* shp = shps[i];
-    exaDEM::write_shp(*shp, stream);
+    exaDEM::write_shp(*shps[i], stream);
   }
-  // fill output file
-  outFile << std::setprecision(16);
   outFile << stream.rdbuf();
 }
 }  // namespace exaDEM
