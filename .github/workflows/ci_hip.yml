@@ -29,10 +29,10 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Install build dependencies (yaml-cpp, lcov, MPI)
+    - name: Install build dependencies (yaml-cpp, lcov, MPI, hipcub)
       run: |
         apt-get update
-        apt-get install -y libyaml-cpp-dev lcov mpich zlib1g-dev python3 python3-dev
+        apt-get install -y libyaml-cpp-dev lcov mpich zlib1g-dev python3 python3-dev hipcub-dev rocprim-dev
 
     # Ubuntu 22.04's apt CMake (3.22) is older than onika's cmake_minimum_required (3.26).
     - name: Install recent CMake (Kitware apt repo)
