@@ -30,6 +30,7 @@ under the License.
 // exaDEM
 #include <exaDEM/analysis_manager.hpp>
 #include <exaDEM/classifier/classifier.hpp>
+#include <tuple>
 
 namespace exaDEM {
 using namespace exanb;
@@ -60,9 +61,12 @@ class SphereContactStats : public OperatorNode {
 
   inline void execute() final {
     Classifier& classifier = *ic;
-    auto [Ip, size] = classifier.get_info<InteractionType::ParticleParticle>(InteractionTypeId::VertexVertex);
-    typename ClassifierContainer<InteractionType::ParticleParticle>::View interactions = Ip.view();
-    const auto [dnp, cpp, fnp, ftp] = classifier.contact_state(InteractionTypeId::VertexVertex);
+    auto info = classifier.get_info<InteractionType::ParticleParticle>(InteractionTypeId::VertexVertex);
+    typename ClassifierContainer<InteractionType::ParticleParticle>::View interactions = info.first.view();
+    const size_t size = info.second;
+    const auto state = classifier.contact_state(InteractionTypeId::VertexVertex);
+    const double* dnp = std::get<0>(state);
+    const Vec3d* fnp = std::get<2>(state);
 
     long local_nb_contacts = 0;
     double local_sum_fn = 0.0;

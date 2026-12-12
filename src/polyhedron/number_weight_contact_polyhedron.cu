@@ -32,9 +32,7 @@ under the License.
 #include <exaDEM/shape_detection.hpp>
 #include <exaDEM/shapes.hpp>
 
-#ifdef ONIKA_CUDA_VERSION
-#include <cub/cub.cuh>
-#endif
+#include <exaDEM/cub.hpp>
 
 namespace exaDEM {
 using namespace exanb;

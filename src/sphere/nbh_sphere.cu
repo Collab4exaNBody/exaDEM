@@ -37,6 +37,7 @@ under the License.
 #include <exaDEM/shapes.hpp>
 #include <exaDEM/sphere/nbh_sphere.hpp>
 #include <exaDEM/traversal.hpp>
+#include <tuple>
 
 namespace exaDEM {
 using namespace exanb;
@@ -82,7 +83,9 @@ class UpdateContactInteractionSphere : public OperatorNode {
       return;
     }
 
-    auto [cell_ptr, cell_size] = traversal_real->info();
+    size_t* cell_ptr = nullptr;
+    size_t cell_size = 0;
+    std::tie(cell_ptr, cell_size) = traversal_real->info();
 
 #pragma omp parallel
     {
