@@ -93,7 +93,8 @@ struct ReduceMaxVertexDisplacementFunctor {
     }
 
     // vertex displacement: center_displ + h * (R_new - R_old) * v, counted once per particle
-    const Mat3d drot = onika::math::quaternion_to_matrix(orientation) - onika::math::quaternion_to_matrix(old_orientation);
+    const Mat3d drot =
+        onika::math::quaternion_to_matrix(orientation) - onika::math::quaternion_to_matrix(old_orientation);
     const auto& shp = shps_[type];
     const int nv = shp.get_number_of_vertices();
     for (int v = 0; v < nv; v++) {

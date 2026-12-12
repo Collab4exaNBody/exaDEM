@@ -44,7 +44,8 @@ class UpdatePersistentInteractionsOperator : public OperatorNode {
   ADD_SLOT(GridCellParticleInteraction, ges, INPUT_OUTPUT, DocString{"Interaction list"});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
   ADD_SLOT(double, rcut_max, INPUT, REQUIRED,
-           DocString{"Maximum contact distance: the partner of a persistent interaction is searched within 2 * rcut_max."});
+           DocString{
+               "Maximum contact distance: the partner of a persistent interaction is searched within 2 * rcut_max."});
 
  public:
   inline std::string documentation() const final {

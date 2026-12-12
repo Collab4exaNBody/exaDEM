@@ -38,14 +38,14 @@ ONIKA_HOST_DEVICE_FUNC inline void hertz_contact_force_core(const double dn,
                                                             const double reff,
                                                             Vec3d& ft,  // tangential force between particle i and j
                                                             const Vec3d& contact_position,
-                                                            const Vec3d& pos_i,   // positions i
-                                                            const Vec3d& vel_i,   // velocities i
-                                                            Vec3d& f_i,           // forces i
+                                                            const Vec3d& pos_i,             // positions i
+                                                            const Vec3d& vel_i,             // velocities i
+                                                            Vec3d& f_i,                     // forces i
                                                             [[maybe_unused]] Vec3d& mom_i,  // moments i
-                                                            const Vec3d& vrot_i,  // angular velocities i
-                                                            const Vec3d& pos_j,   // positions j
-                                                            const Vec3d& vel_j,   // velocities j
-                                                            const Vec3d& vrot_j   // angular velocities j
+                                                            const Vec3d& vrot_i,            // angular velocities i
+                                                            const Vec3d& pos_j,             // positions j
+                                                            const Vec3d& vel_j,             // velocities j
+                                                            const Vec3d& vrot_j             // angular velocities j
 ) {
   constexpr bool cohesive = (CohesiveLaw == CohesiveLawType::Cohesive);
   constexpr bool dmt = (CohesiveLaw == CohesiveLawType::DMT);

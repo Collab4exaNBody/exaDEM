@@ -237,56 +237,55 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
 
         // Second, we add interactions between two polyhedra.
 
-        apply_cell_particle_neighbors(*grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
-                                      [&g, &vertex_fields, &cells, cell_a, &item, &shps, rVerlet, id_a, h_a, rx_a, ry_a,
-                                       rz_a, t_a, orient_a, &vertex_cell_a, &add_contact, &manager, xform,
-                                       is_xform, use_obb_tree, &intersections](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
-                                        // default value of the interaction studied (A or i -> B or j)
-                                        const uint64_t id_nbh = cells[cell_b][field::id][p_b];
-                                        item.pair_.ghost_ = InteractionPair::NotGhost;
-                                        item.pair_.swap_ = false;
+        apply_cell_particle_neighbors(
+            *grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
+            [&g, &vertex_fields, &cells, cell_a, &item, &shps, rVerlet, id_a, h_a, rx_a, ry_a, rz_a, t_a, orient_a,
+             &vertex_cell_a, &add_contact, &manager, xform, is_xform, use_obb_tree,
+             &intersections](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
+              // default value of the interaction studied (A or i -> B or j)
+              const uint64_t id_nbh = cells[cell_b][field::id][p_b];
+              item.pair_.ghost_ = InteractionPair::NotGhost;
+              item.pair_.swap_ = false;
 
-                                        if (id_a[p_a] >= id_nbh) {
-                                          return;
-                                        }
+              if (id_a[p_a] >= id_nbh) {
+                return;
+              }
 
-                                        // skip ignored interactions, example if particles are sticked together and the
-                                        // interaction is already processed in the other direction.
-                                        if (manager.skip_ignored_pair(p_a, id_nbh)) {
-                                          return;
-                                        }
+              // skip ignored interactions, example if particles are sticked together and the
+              // interaction is already processed in the other direction.
+              if (manager.skip_ignored_pair(p_a, id_nbh)) {
+                return;
+              }
 
-                                        if (g.is_ghost_cell(cell_b)) {
-                                          item.pair_.ghost_ = InteractionPair::OwnerGhost;
-                                        }
+              if (g.is_ghost_cell(cell_b)) {
+                item.pair_.ghost_ = InteractionPair::OwnerGhost;
+              }
 
-                                        VertexField& vertex_cell_b = vertex_fields[cell_b];
-                                        Vec3d r = {rx_a[p_a], ry_a[p_a], rz_a[p_a]};
-                                        Vec3d r_nbh = {cells[cell_b][field::rx][p_b], cells[cell_b][field::ry][p_b],
-                                                       cells[cell_b][field::rz][p_b]};
-                                        if (is_xform) {
-                                          r = xform * r;
-                                          r_nbh = xform * r_nbh;
-                                        }
+              VertexField& vertex_cell_b = vertex_fields[cell_b];
+              Vec3d r = {rx_a[p_a], ry_a[p_a], rz_a[p_a]};
+              Vec3d r_nbh = {cells[cell_b][field::rx][p_b], cells[cell_b][field::ry][p_b],
+                             cells[cell_b][field::rz][p_b]};
+              if (is_xform) {
+                r = xform * r;
+                r_nbh = xform * r_nbh;
+              }
 
-                                        PolyhedronPairSide side_a = {
-                                            id_a[p_a],     uint32_t(cell_a), uint16_t(p_a),  r,
-                                            orient_a[p_a], h_a[p_a],         shps[t_a[p_a]], {p_a, vertex_cell_a}};
-                                        PolyhedronPairSide side_b = {id_nbh,
-                                                                     uint32_t(cell_b),
-                                                                     uint16_t(p_b),
-                                                                     r_nbh,
-                                                                     cells[cell_b][field::orient][p_b],
-                                                                     cells[cell_b][field::homothety][p_b],
-                                                                     shps[cells[cell_b][field::type][p_b]],
-                                                                     {p_b, vertex_cell_b}};
-                                        if (use_obb_tree) {
-                                          add_polyhedron_pair_interactions_obb_tree(side_a, side_b, rVerlet, item,
-                                                                                    add_contact, intersections);
-                                        } else {
-                                          add_polyhedron_pair_interactions(side_a, side_b, rVerlet, item, add_contact);
-                                        }
-                                      });
+              PolyhedronPairSide side_a = {id_a[p_a],     uint32_t(cell_a), uint16_t(p_a),  r,
+                                           orient_a[p_a], h_a[p_a],         shps[t_a[p_a]], {p_a, vertex_cell_a}};
+              PolyhedronPairSide side_b = {id_nbh,
+                                           uint32_t(cell_b),
+                                           uint16_t(p_b),
+                                           r_nbh,
+                                           cells[cell_b][field::orient][p_b],
+                                           cells[cell_b][field::homothety][p_b],
+                                           shps[cells[cell_b][field::type][p_b]],
+                                           {p_b, vertex_cell_b}};
+              if (use_obb_tree) {
+                add_polyhedron_pair_interactions_obb_tree(side_a, side_b, rVerlet, item, add_contact, intersections);
+              } else {
+                add_polyhedron_pair_interactions(side_a, side_b, rVerlet, item, add_contact);
+              }
+            });
 
         manager.update_extra_storage<true>(storage);
         assert(interaction_test::check_extra_interaction_storage_consistency(

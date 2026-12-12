@@ -59,7 +59,8 @@ inline void warn_if_kr_ignored([[maybe_unused]] double kr, [[maybe_unused]] cons
 #ifndef EXADEM_ROLLING_MOMENT
   static bool warned = false;
   if (kr > 0.0 && !warned) {
-    color_log::warning(where, "kr > 0 is ignored: the rolling moment is disabled (compile with -DEXADEM_ROLLING_MOMENT).");
+    color_log::warning(where,
+                       "kr > 0 is ignored: the rolling moment is disabled (compile with -DEXADEM_ROLLING_MOMENT).");
     warned = true;
   }
 #endif
