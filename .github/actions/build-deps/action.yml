@@ -1,0 +1,107 @@
+name: Build onika and exaNBody (cached)
+description: >
+  Installs onika and exaNBody from the head of their main branch. Each install is cached and
+  rebuilt only when its commit, the toolchain or the configure options change.
+
+inputs:
+  variant:
+    description: Cache prefix (cpu, cuda, hip...)
+    required: true
+  toolchain:
+    description: Toolchain identifier added to the cache keys (compiler and MPI versions)
+    required: true
+  build-type:
+    description: CMake build type
+    default: Release
+  onika-cmake-args:
+    description: Extra CMake options for onika
+    default: ''
+  exanb-cmake-args:
+    description: Extra CMake options for exaNBody
+    default: ''
+  jobs:
+    description: Parallel build jobs
+    default: '4'
+
+outputs:
+  onika-dir:
+    description: onika install prefix
+    value: ${{ steps.paths.outputs.onika }}
+  exanb-dir:
+    description: exaNBody install prefix
+    value: ${{ steps.paths.outputs.exanb }}
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve onika and exaNBody commits
+      id: paths
+      shell: bash
+      run: |
+        deps=${{ github.workspace }}/deps
+        echo "deps=$deps" >> "$GITHUB_OUTPUT"
+        echo "onika=$deps/onika-install" >> "$GITHUB_OUTPUT"
+        echo "exanb=$deps/exaNBody-install" >> "$GITHUB_OUTPUT"
+        echo "onika_sha=$(git ls-remote https://github.com/Collab4exaNBody/onika.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+        echo "exanb_sha=$(git ls-remote https://github.com/Collab4exaNBody/exaNBody.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+        echo "toolchain=$(echo '${{ inputs.toolchain }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        echo "onika_args=$(echo '${{ inputs.build-type }} ${{ inputs.onika-cmake-args }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        echo "exanb_args=$(echo '${{ inputs.build-type }} ${{ inputs.exanb-cmake-args }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore onika
+      id: onika-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.onika }}
+        key: onika-${{ inputs.variant }}-${{ steps.paths.outputs.toolchain }}-${{ steps.paths.outputs.onika_args }}-${{ steps.paths.outputs.onika_sha }}
+
+    - name: Build onika
+      if: steps.onika-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        src=${{ steps.paths.outputs.deps }}/onika
+        git init -q "$src"
+        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/onika.git ${{ steps.paths.outputs.onika_sha }}
+        git -C "$src" checkout -q FETCH_HEAD
+        cmake -S "$src" -B "$src/build" \
+              -DCMAKE_BUILD_TYPE=${{ inputs.build-type }} \
+              -DCMAKE_INSTALL_PREFIX=${{ steps.paths.outputs.onika }} \
+              ${{ inputs.onika-cmake-args }}
+        cmake --build "$src/build" --target install --config ${{ inputs.build-type }} -j ${{ inputs.jobs }}
+
+    - name: Save onika
+      if: steps.onika-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.paths.outputs.onika }}
+        key: ${{ steps.onika-cache.outputs.cache-primary-key }}
+
+    # exaNBody depends on onika: its key contains the onika key.
+    - name: Restore exaNBody
+      id: exanb-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.paths.outputs.exanb }}
+        key: exanb-${{ inputs.variant }}-${{ steps.paths.outputs.toolchain }}-${{ steps.paths.outputs.onika_args }}-${{ steps.paths.outputs.onika_sha }}-${{ steps.paths.outputs.exanb_args }}-${{ steps.paths.outputs.exanb_sha }}
+
+    - name: Build exaNBody
+      if: steps.exanb-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        src=${{ steps.paths.outputs.deps }}/exaNBody
+        git init -q "$src"
+        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/exaNBody.git ${{ steps.paths.outputs.exanb_sha }}
+        git -C "$src" checkout -q FETCH_HEAD
+        cmake -S "$src" -B "$src/build" \
+              -DCMAKE_BUILD_TYPE=${{ inputs.build-type }} \
+              -Donika_DIR=${{ steps.paths.outputs.onika }} \
+              -DCMAKE_INSTALL_PREFIX=${{ steps.paths.outputs.exanb }} \
+              ${{ inputs.exanb-cmake-args }}
+        cmake --build "$src/build" --target install --config ${{ inputs.build-type }} -j ${{ inputs.jobs }}
+
+    - name: Save exaNBody
+      if: steps.exanb-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.paths.outputs.exanb }}
+        key: ${{ steps.exanb-cache.outputs.cache-primary-key }}
