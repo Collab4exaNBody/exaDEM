@@ -81,7 +81,6 @@ class VertexDisplacementOver : public OperatorNode {
     MPI_Comm comm = *mpi;
     shapes& shps = *shapes_collection;
 
-    // interest for auto here, is to be able to easily switch between single and double precision floats if needed.
     const double strain = box_strain_since_backup(backup_dem->xform_, domain->xform());
     const double max_dist = std::max(0.0, *threshold - 0.5 * strain * (*rcut_max + 2.0 * (*threshold)));
     const double max_dist2 = max_dist * max_dist;
@@ -98,40 +97,27 @@ class VertexDisplacementOver : public OperatorNode {
     particle_displ_comm->m_async_request = false;
     particle_displ_comm->m_request_started = false;
 
-    if (*async) {
-      ldbg << "Async particle_displ_over => result set to false" << std::endl;
-      particle_displ_comm->m_async_request = true;
-      auto user_cb = onika::parallel::ParallelExecutionCallback{reduction_end_callback, &(*particle_displ_comm)};
-
+    auto reduce = [&](onika::parallel::ParallelExecutionCallback user_cb) {
       if (defbox) {
         ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
-      } else {  // defbox
+      } else {
         ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
       }
+    };
+
+    if (*async) {
+      ldbg << "Async particle_displ_over => result set to false" << std::endl;
+      particle_displ_comm->m_async_request = true;
+      reduce(onika::parallel::ParallelExecutionCallback{reduction_end_callback, &(*particle_displ_comm)});
       particle_displ_comm->start_mpi_async_request();
       *result = false;
-    } else {  // async
-      ldbg << "Nb part moved over " << max_dist << " (local) = " << particle_displ_comm->m_particles_over << std::endl;
+    } else {
       if (grid->number_of_cells() > 0) {
-        auto user_cb = onika::parallel::ParallelExecutionCallback{};
-        if (defbox) {
-          ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
-          reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
-                                parallel_execution_context(), user_cb, rcpo);
-        } else {  // defbox
-          ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, shps.view(),
-                                                            domain->xform()};
-
-          reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
-                                parallel_execution_context(), user_cb, rcpo);
-        }
+        reduce(onika::parallel::ParallelExecutionCallback{});
       }
       MPI_Allreduce(&(particle_displ_comm->m_particles_over), &(particle_displ_comm->m_all_particles_over), 1,
                     MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);

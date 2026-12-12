@@ -54,6 +54,18 @@ inline bool operator==(const ContactParams& a, const ContactParams& b) {
          (a.fc_ == b.fc_) && (a.damp_rate_ == b.damp_rate_) && (a.gamma_ == b.gamma_);
 }
 
+/** Warns (once) that kr has no effect when the rolling moment is not compiled (EXADEM_ROLLING_MOMENT). */
+inline void warn_if_kr_ignored([[maybe_unused]] double kr, [[maybe_unused]] const std::string& where) {
+#ifndef EXADEM_ROLLING_MOMENT
+  static bool warned = false;
+  if (kr > 0.0 && !warned) {
+    color_log::warning(where,
+                       "kr > 0 is ignored: the rolling moment is disabled (compile with -DEXADEM_ROLLING_MOMENT).");
+    warned = true;
+  }
+#endif
+}
+
 /** Prints a warning for each non-physical value. */
 inline void check_values(const ContactParams& p, const std::string& where) {
   auto warn_if = [&where](bool c, const std::string& msg) {
@@ -65,6 +77,7 @@ inline void check_values(const ContactParams& p, const std::string& where) {
   warn_if(p.damp_rate_ < 0.0, "damp_rate is negative.");
   warn_if(p.fc_ < 0.0 || p.dncut_ < 0.0 || p.gamma_ < 0.0, "fc, dncut or gamma is negative.");
   warn_if(p.fc_ > 0.0 && p.dncut_ <= 0.0, "fc > 0 requires dncut > 0 (the cohesive law divides by dncut).");
+  warn_if_kr_ignored(p.kr_, where);
 }
 
 /**

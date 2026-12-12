@@ -75,7 +75,6 @@ init_update_particle_neighbors:
   - chunk_neighbors_contact
   - prepro_fragmentation
   - nbh_polyhedron
-#  - nbh_polyhedron_obb_tree
   - do_update_persistent_interactions_if_required
   - update_interaction_ghost
   - classify_interactions

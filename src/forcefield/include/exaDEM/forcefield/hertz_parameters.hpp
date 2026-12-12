@@ -68,6 +68,7 @@ inline void check_values(const HertzParams& p, const std::string& where) {
   warn_if(p.damp_rate_ < 0.0, "damp_rate is negative.");
   warn_if(p.fc_ < 0.0 || p.dncut_ < 0.0 || p.gamma_ < 0.0, "fc, dncut or gamma is negative.");
   warn_if(p.fc_ > 0.0 && p.dncut_ <= 0.0, "fc > 0 requires dncut > 0 (the cohesive law divides by dncut).");
+  warn_if_kr_ignored(p.kr_, where);
 }
 
 inline bool operator==(const HertzParams& a, const HertzParams& b) {

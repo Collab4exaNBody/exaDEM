@@ -70,6 +70,9 @@ ONIKA_HOST_DEVICE_FUNC inline void apply_dmt_force(const double gamma, double re
   }
 }
 
+// Rolling resistance (kr): disabled by default, its limit mur is 0 so the rolling moment is always cancelled.
+// Compile with -DEXADEM_ROLLING_MOMENT to enable it.
+#ifdef EXADEM_ROLLING_MOMENT
 /**
  * @brief Updates the rolling moment of particle i (rotational stiffness kr).
  *
@@ -94,4 +97,5 @@ ONIKA_HOST_DEVICE_FUNC inline void update_rolling_moment(const double kr, const 
   if (mom_square > 0.0 && mom_square > threshold_mom * threshold_mom)
     mom_i = mom_i * (threshold_mom / sqrt(mom_square));
 }
+#endif
 }  // namespace exaDEM
