@@ -49,8 +49,19 @@ struct shapes {
   /// @return true if OBB tree acceleration is enabled
   inline bool use_obb_tree() const { return use_obb_tree_; }
 
-  /// Enable OBB tree acceleration
-  void enable_obb_tree() { use_obb_tree_ = true; }
+  /// Builds the OBB tree of the shapes that do not have one yet. Not in an OpenMP parallel region.
+  void build_missing_obb_trees(bool verbose = false) {
+    use_obb_tree_ = true;
+    for (size_t sid = 0; sid < size(); sid++) {
+      shape* shp = (*this)[sid];
+      if (shp->obbtree_.root == nullptr) {
+        shp->buildOBBtree();
+        if (verbose) {
+          onika::lout << "Build OBBTree for the shape " << shp->name_ << "." << std::endl;
+        }
+      }
+    }
+  }
 
   /**
    * @brief Access shape by index (const)

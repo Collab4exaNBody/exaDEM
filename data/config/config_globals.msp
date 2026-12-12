@@ -27,6 +27,7 @@ global:
   analysis_dump_stress_tensor_frequency: -1
   active_interaction_checker: false
   dump_broken_interface: false
+  enable_obb_tree: false  # nbh_polyhedron: use the OBB trees of the shapes (faster for shapes with many vertices)
 
 # default grid variant we use
 grid_flavor: grid_flavor_dem

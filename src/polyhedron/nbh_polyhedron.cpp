@@ -43,30 +43,38 @@ under the License.
 
 namespace exaDEM {
 using namespace exanb;
-/** UseOBBTree: candidate sub-elements of a pair given by the OBB trees of the shapes (nbh_polyhedron_obb_tree). */
-template <bool UseOBBTree, typename GridT>
+/** ForceOBBTree: nbh_polyhedron_obb_tree, always uses the OBB trees whatever enable_obb_tree. */
+template <bool ForceOBBTree, typename GridT>
 class UpdateGridCellInteractionPolyhedron : public OperatorNode {
   ADD_SLOT(GridT, grid, INPUT_OUTPUT, REQUIRED);
   ADD_SLOT(CellVertexField, cvf, INPUT, REQUIRED, DocString{"Store vertex positions for every polyhedron"});
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
   ADD_SLOT(exanb::GridChunkNeighbors, chunk_neighbors, INPUT, OPTIONAL, DocString{"Neighbor list"});
   ADD_SLOT(GridCellParticleInteraction, ges, INPUT_OUTPUT, DocString{"Interaction list"});
-  ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
+  ADD_SLOT(shapes, shapes_collection, INPUT_OUTPUT, REQUIRED,
+           DocString{"Collection of shapes (their OBB trees are built if needed)"});
+  ADD_SLOT(bool, enable_obb_tree, INPUT, false,
+           DocString{"Use the OBB trees of the shapes to select the candidate vertices, edges and faces of a pair of "
+                     "polyhedra. Faster for shapes with many vertices. Usually set in the global section."});
   ADD_SLOT(double, rcut_inc, INPUT, REQUIRED,
            DocString{"value added to the search distance to update neighbor list less frequently. in physical space"});
   ADD_SLOT(Drivers, drivers, INPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
 
  public:
-  inline std::string operator_name() const { return UseOBBTree ? "nbh_polyhedron_obb_tree" : "nbh_polyhedron"; }
+  inline std::string operator_name() const { return ForceOBBTree ? "nbh_polyhedron_obb_tree" : "nbh_polyhedron"; }
 
   inline std::string documentation() const final {
     return R"EOF(
         This function builds the list of interactions per particle (polyhedron). Interactions are between two particles or a particle and a driver. In this function, frictions and moments are updated if the interactions are still actived. Note that, a list of non-empty cells is built during this function.
-        nbh_polyhedron_obb_tree uses the OBB trees of the shapes to select the candidate vertices, edges and faces of
-        a pair of particles: the operator enable_obb_tree must be called before (in input_data).
+        With enable_obb_tree (global variable, false by default), the candidate vertices, edges and faces of a pair
+        of particles are selected with the OBB trees of the shapes, which is faster for shapes with many vertices.
+        The interactions are the same. nbh_polyhedron_obb_tree always uses the OBB trees.
 
-        YAML example [no option]:
+        YAML example:
+
+          global:
+            enable_obb_tree: true
 
           - nbh_polyhedron
           - nbh_polyhedron_obb_tree
@@ -80,9 +88,6 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
                          "Contact detection with drivers is deactivated when the simulation box is deformed.");
       }
     }
-    if (UseOBBTree && !shapes_collection->use_obb_tree()) {
-      color_log::error(operator_name(), "The OBB trees of the shapes are not built: please use enable_obb_tree.");
-    }
   }
 
   inline void execute() final {
@@ -93,6 +98,10 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
     const size_t n_cells = g.number_of_cells();
     const IJK dims = g.dimension();
     auto& interactions = ges->m_data;
+    const bool use_obb_tree = ForceOBBTree || *enable_obb_tree;
+    if (use_obb_tree) {
+      shapes_collection->build_missing_obb_trees();
+    }
     const shapes& shps = *shapes_collection;
     const double rVerlet = *rcut_inc;
     const Mat3d xform = domain->xform();
@@ -231,7 +240,7 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
         apply_cell_particle_neighbors(*grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
                                       [&g, &vertex_fields, &cells, cell_a, &item, &shps, rVerlet, id_a, h_a, rx_a, ry_a,
                                        rz_a, t_a, orient_a, &vertex_cell_a, &add_contact, &manager, xform,
-                                       is_xform, &intersections](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
+                                       is_xform, use_obb_tree, &intersections](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
                                         // default value of the interaction studied (A or i -> B or j)
                                         const uint64_t id_nbh = cells[cell_b][field::id][p_b];
                                         item.pair_.ghost_ = InteractionPair::NotGhost;
@@ -271,7 +280,7 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
                                                                      cells[cell_b][field::homothety][p_b],
                                                                      shps[cells[cell_b][field::type][p_b]],
                                                                      {p_b, vertex_cell_b}};
-                                        if constexpr (UseOBBTree) {
+                                        if (use_obb_tree) {
                                           add_polyhedron_pair_interactions_obb_tree(side_a, side_b, rVerlet, item,
                                                                                     add_contact, intersections);
                                         } else {
