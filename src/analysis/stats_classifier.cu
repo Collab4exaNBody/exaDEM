@@ -35,8 +35,9 @@ using namespace exanb;
 template <InteractionType IT>
 inline void count_classifier_type(Classifier& classifier, int typeID, int& count, int& active_count, int& an,
                                   int& ghost_count, int& gn) {
-  auto [data, size] = classifier.get_info<IT>(typeID);
-  typename ClassifierContainer<IT>::View view = data.view();
+  auto info = classifier.get_info<IT>(typeID);
+  typename ClassifierContainer<IT>::View view = info.first.view();
+  const size_t size = info.second;
 #pragma omp parallel for reduction(+ : count, active_count, an, ghost_count, gn)
   for (size_t idx = 0; idx < size; idx++) {
     const auto I = view(idx);
