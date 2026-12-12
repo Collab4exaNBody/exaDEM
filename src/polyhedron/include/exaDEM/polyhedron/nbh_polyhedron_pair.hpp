@@ -25,6 +25,9 @@ under the License.
 #include <exaDEM/shape_detection.hpp>
 #include <exaDEM/basic_type.hpp>
 
+#include <utility>
+#include <vector>
+
 namespace exaDEM {
 
 /**
@@ -168,5 +171,80 @@ inline bool add_polyhedron_pair_interactions(PolyhedronPairSide& a, PolyhedronPa
 #undef PARAMETERS_SWAP_FALSE
 #undef PARAMETERS_SWAP_TRUE
   return true;
+}
+/**
+ * @brief Same as add_polyhedron_pair_interactions, the candidate sub-elements being given by the intersection of the
+ * OBB trees of the two shapes (see enable_obb_tree). `intersections` is a reusable buffer.
+ */
+template <typename Func>
+inline void add_polyhedron_pair_interactions_obb_tree(PolyhedronPairSide& a, PolyhedronPairSide& b,
+                                                      const double rVerlet, PlaceholderInteraction& item,
+                                                      Func& add_contact,
+                                                      std::vector<std::pair<subBox, subBox>>& intersections) {
+  const shape* const shp = a.shp_;
+  const shape* const shp_nbh = b.shp_;
+  const double h = a.h_;
+  const double h_nbh = b.h_;
+  ParticleVertexView& vertices_a = a.vertices_;
+  ParticleVertexView& vertices_b = b.vertices_;
+
+  const Quaternion QAconj = get_conjugated(a.orient_);
+  const Vec3d posB_relativeTo_posA = QAconj * (b.r_ - a.r_);
+  const Quaternion QB_relativeTo_QA = hamilton_product(QAconj, b.orient_);
+
+  intersections.clear();
+  OBBtree<subBox>::TreeIntersectionIds(shp->obbtree_.root, shp_nbh->obbtree_.root, intersections, h, h_nbh,
+                                       0.5 * rVerlet, posB_relativeTo_posA, QB_relativeTo_QA);
+
+  auto& pi = item.i();
+  auto& pj = item.j();
+  // a -> b (swap_ = false) or b -> a (swap_ = true)
+  auto set_direction = [&](bool swap) {
+    PolyhedronPairSide& owner = swap ? b : a;
+    PolyhedronPairSide& partner = swap ? a : b;
+    item.pair_.swap_ = swap;
+    pi.id_ = owner.id_;
+    pi.p_ = owner.p_;
+    pi.cell_ = owner.cell_;
+    pj.id_ = partner.id_;
+    pj.p_ = partner.p_;
+    pj.cell_ = partner.cell_;
+  };
+
+#define PARAMETERS_SWAP_FALSE rVerlet, vertices_a, h, i, shp, vertices_b, h_nbh, j, shp_nbh
+#define PARAMETERS_SWAP_TRUE rVerlet, vertices_b, h_nbh, j, shp_nbh, vertices_a, h, i, shp
+  for (const auto& [box_i, box_j] : intersections) {
+    const size_t i = box_i.isub;
+    const size_t j = box_j.isub;
+    const int ni = box_i.nbPoints;  // 1: vertex, 2: edge, >= 3: face
+    const int nj = box_j.nbPoints;
+    if (ni == 1) {
+      set_direction(false);
+      if (nj == 1) {
+        item.pair_.type_ = InteractionTypeId::VertexVertex;
+        if (filter_vertex_vertex(PARAMETERS_SWAP_FALSE)) add_contact(item, i, j);
+      } else if (nj == 2) {
+        item.pair_.type_ = InteractionTypeId::VertexEdge;
+        if (filter_vertex_edge(PARAMETERS_SWAP_FALSE)) add_contact(item, i, j);
+      } else {
+        item.pair_.type_ = InteractionTypeId::VertexFace;
+        if (filter_vertex_face(PARAMETERS_SWAP_FALSE)) add_contact(item, i, j);
+      }
+    } else if (ni == 2 && nj == 1) {
+      set_direction(true);
+      item.pair_.type_ = InteractionTypeId::VertexEdge;
+      if (filter_vertex_edge(PARAMETERS_SWAP_TRUE)) add_contact(item, j, i);
+    } else if (ni == 2 && nj == 2) {
+      set_direction(false);
+      item.pair_.type_ = InteractionTypeId::EdgeEdge;
+      if (filter_edge_edge(PARAMETERS_SWAP_FALSE)) add_contact(item, i, j);
+    } else if (ni >= 3 && nj == 1) {
+      set_direction(true);
+      item.pair_.type_ = InteractionTypeId::VertexFace;
+      if (filter_vertex_face(PARAMETERS_SWAP_TRUE)) add_contact(item, j, i);
+    }
+  }
+#undef PARAMETERS_SWAP_FALSE
+#undef PARAMETERS_SWAP_TRUE
 }
 }  // namespace exaDEM

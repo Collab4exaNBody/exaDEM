@@ -108,9 +108,7 @@ ONIKA_HOST_DEVICE_FUNC inline void add_driver_interaction(
     const size_t nf = shpi->get_number_of_faces();
 
     // Compute particle OBB
-    OBB obb_i = shpi->obb_;
-    obb_i.rotate_in_place(orient_i);
-    obb_i.translate(r);
+    OBB obb_i = compute_obb(shpi->obb_, r, orient_i, hi);
     obb_i.enlarge(rVerlet);
 
     // Note:

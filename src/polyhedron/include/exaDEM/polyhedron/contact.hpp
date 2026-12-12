@@ -132,20 +132,16 @@ struct ContactLawFunc {
     Vec3d f = {0, 0, 0};
     Vec3d fn = {0, 0, 0};
 
-    // === Contact Force parameters
-    // local copy (not a reference) so kn_/kt_ can be scaled down for particle
-    // pairs with several simultaneous active contacts (see item[attr::weight],
-    // computed per-step by the optional number_weight_contact_polyhedron operator).
-    ContactParams cp = cpa(group_i, group_j);
-    cp.kn_ *= item[attr::weight];
-    cp.kt_ *= item[attr::weight];
-
     /** if cohesive force */
     if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
-      contact = (contact || dn <= cp.dncut_);
+      contact = (contact || dn <= cpa(group_i, group_j).dncut_);
     }
 
     if (contact) {
+      // local copy: kn_/kt_ are scaled by the weight of the contact (see number_weight_contact_polyhedron)
+      ContactParams cp = cpa(group_i, group_j);
+      cp.kn_ *= item[attr::weight];
+      cp.kt_ *= item[attr::weight];
       const Vec3d vi = get_v(cell_i, pi.p_, ri);
       const Vec3d vj = get_v(cell_j, pj.p_, rj);
       const auto& m_i = cell_i[field::mass][pi.p_];
@@ -280,8 +276,8 @@ struct ContactLawDriverFunc {
 /**
  * @brief Functor for applying contact law interactions with RShape drivers.
  */
-template <int interaction_type, ContactLawType ContactLaw, CohesiveLawType CohesiveLaw,
-          typename XFormT> /* def xform does nothing*/
+// XFormT is unused: the contact detection with drivers is disabled when the domain is deformed (nbh_polyhedron)
+template <int interaction_type, ContactLawType ContactLaw, CohesiveLawType CohesiveLaw, typename XFormT>
 struct ContactLawRShapeDriverFunc {
   XFormT xform;
   detect<interaction_type> detection;
@@ -384,6 +380,8 @@ struct ContactLawRShapeDriverFunc {
 
       //  j to i
       if constexpr (interaction_type <= 12 && interaction_type >= 11) {
+        // the friction is stored as seen by the particle, the contact law sees it from the driver
+        item[attr::friction] = -item[attr::friction];
         contact_force_core<ContactLaw, CohesiveLaw>(dn, n, dt, cp, meff, reff, item[attr::friction], contact_position,
                                                     driver.position(), driver.velocity(), f, item[attr::moment],
                                                     driver.angular_velocity(),  // particle j

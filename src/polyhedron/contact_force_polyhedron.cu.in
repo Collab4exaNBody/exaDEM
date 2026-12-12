@@ -132,7 +132,7 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
       kn = std::max(kn, config->kn_);
     }
     if (config_driver.has_value()) {
-      kn = std::max(kn, config->kn_);
+      kn = std::max(kn, config_driver->kn_);
     }
     if (multimat_cp.has_value()) {
       auto get_max_kn = [&kn](const ContactParams& cp) -> void { kn = std::max(kn, cp.kn_); };
@@ -189,76 +189,51 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
     ContactLawDriverFunc<ContactLawT, CohesiveLawT, Surface> surf;
     ContactLawDriverFunc<ContactLawT, CohesiveLawT, Ball> ball;
 
-#define __params__ cells, vertex_fields, cp, shps, time
-#define __params_driver__ cells, vertex_fields, drvs, cp_drvs, shps, time
-
     constexpr int poly_type_start = 0;
     constexpr int poly_type_end = 3;
     constexpr int rshape_type_start = 7;
     constexpr int rshape_type_end = 12;
 
-    if constexpr (!multimat) { /** Single mat */
-      const ContactParams& hkp = *config;
-      ContactParams hkp_drvs;
-
-      if (drivers->get_size() > 0) {
-        hkp_drvs = *config_driver;
-      }
-
-      const SingleMatContactParamsTAccessor<ContactParams> cp = {hkp};
-      const SingleMatContactParamsTAccessor<ContactParams> cp_drvs = {hkp_drvs};
-
+    auto run = [&](const auto& cp, const auto& cp_drvs) {
+#define __params__ cells, vertex_fields, cp, shps, time
+#define __params_driver__ cells, vertex_fields, drvs, cp_drvs, shps, time
       if (is_def_xform && cell_moves) {  // affine velocity of the deforming periodic cell
         DeformingCellXForm dc_xform = {xform, cell_strain_rate};
-        LinearXForm cp_xform = {xform};
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, dc_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
+        this->template loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, dc_xform, __params__);
       } else if (is_def_xform) {
         LinearXForm cp_xform = {xform};
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
+        this->template loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
       } else {
         NullXForm cp_xform;
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
+        this->template loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
       }
+      // no driver interaction when the domain is deformed (see nbh_polyhedron)
+      NullXForm drv_xform;
+      this->template loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(
+          queue, classifier, drv_xform, __params_driver__);
       queue << run_contact_law<InteractionTypeId::VertexCylinder>(parallel_execution_context(), classifier, cyli,
                                                                    __params_driver__);
       queue << run_contact_law<InteractionTypeId::VertexSurface>(parallel_execution_context(), classifier, surf,
                                                                   __params_driver__);
       queue << run_contact_law<InteractionTypeId::VertexBall>(parallel_execution_context(), classifier, ball,
                                                                __params_driver__);
+#undef __params__
+#undef __params_driver__
+    };
+
+    if constexpr (!multimat) { /** Single mat */
+      const ContactParams hkp_drvs = config_driver.has_value() ? *config_driver : ContactParams{};
+      const SingleMatContactParamsTAccessor<ContactParams> cp = {*config};
+      const SingleMatContactParamsTAccessor<ContactParams> cp_drvs = {hkp_drvs};
+      run(cp, cp_drvs);
     } else { /** Multi materials */
       const auto& contact_parameters = *multimat_cp;
       const MultiMatContactParamsTAccessor<ContactParams> cp = contact_parameters.get_multimat_accessor();
       const MultiMatContactParamsTAccessor<ContactParams> cp_drvs = contact_parameters.get_drivers_accessor();
-
-      if (is_def_xform && cell_moves) {  // affine velocity of the deforming periodic cell
-        DeformingCellXForm dc_xform = {xform, cell_strain_rate};
-        LinearXForm cp_xform = {xform};
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, dc_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
-      } else if (is_def_xform) {
-        LinearXForm cp_xform = {xform};
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
-      } else {
-        NullXForm cp_xform;
-        loop_contact_force<poly_type_start, poly_type_end, ContactLawFunc>(queue, classifier, cp_xform, __params__);
-        loop_contact_force<rshape_type_start, rshape_type_end, ContactLawRShapeDriverFunc>(queue, classifier, cp_xform, __params_driver__);
-      }
-      queue << run_contact_law<InteractionTypeId::VertexCylinder>(parallel_execution_context(), classifier, cyli,
-                                                                   __params_driver__);
-      queue << run_contact_law<InteractionTypeId::VertexSurface>(parallel_execution_context(), classifier, surf,
-                                                                  __params_driver__);
-      queue << run_contact_law<InteractionTypeId::VertexBall>(parallel_execution_context(), classifier, ball,
-                                                               __params_driver__);
+      run(cp, cp_drvs);
     }
 
     queue << onika::parallel::flush << onika::parallel::synchronize;
-
-#undef __params__
-#undef __params_driver__
 
     if (write_interactions) {
       auto stream = itools::create_buffer(*grid, classifier);
@@ -312,6 +287,10 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
         msg += "\"contact_multimat_[Shape]_[ContactLaw]_[CohesiveLaw]\".";
         color_log::warning(operator_name(), msg);
       }
+      if (drivers->get_size() > 0 && !config_driver.has_value()) {
+        color_log::error(operator_name(), "The simulation has drivers, but the input slot \"config_driver\" is not "
+                                          "defined.");
+      }
       /** Some global checks */
       /** Is cohesive force define while it's not used */
       if constexpr (CohesiveLawT != CohesiveLawType::Cohesive) {
@@ -334,8 +313,6 @@ class ComputeContactClassifierPolyhedron : public OperatorNode {
 // Glossary:
 // - CCSMPH = ComputeContactSingleMatPolyhedronHooke
 // - CCMMPH = ComputeContactMultiMatPolyhedronHooke
-template <class GridT>
-using CCSMPHNoneTmpl = ComputeContactClassifierPolyhedron<false, ContactLawType::Hooke, CohesiveLawType::None, GridT>;
 template <class GridT>
 using CCSMPHNoneTmpl = ComputeContactClassifierPolyhedron<false, ContactLawType::Hooke, CohesiveLawType::None, GridT>;
 template <class GridT>

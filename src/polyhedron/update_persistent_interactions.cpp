@@ -39,18 +39,22 @@ namespace exaDEM {
 using namespace exanb;
 template <typename GridT, class = AssertGridHasFields<GridT>>
 class UpdatePersistentInteractionsOperator : public OperatorNode {
-  using ComputeFields = FieldSet<>;
-  static constexpr ComputeFields compute_field_set{};
-
   ADD_SLOT(GridT, grid, INPUT_OUTPUT, REQUIRED);
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
   ADD_SLOT(GridCellParticleInteraction, ges, INPUT_OUTPUT, DocString{"Interaction list"});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
-  ADD_SLOT(double, rcut_max, INPUT, REQUIRED, DocString{"."});
+  ADD_SLOT(double, rcut_max, INPUT, REQUIRED,
+           DocString{"Maximum contact distance: the partner of a persistent interaction is searched within 2 * rcut_max."});
 
  public:
   inline std::string documentation() const final {
     return R"EOF(
+        This operator updates the location (cell, position in the cell, ghost flag) of both particles of the
+        persistent interactions (InnerBond) after the particles moved between cells.
+
+        YAML example [no option]:
+
+          - update_persistent_interactions
        )EOF";
   }
 
@@ -98,10 +102,6 @@ class UpdatePersistentInteractionsOperator : public OperatorNode {
         ONIKA_ASSUME_ALIGNED(ry_a);
         const double* __restrict__ rz_a = cells[cell_a][field::rz];
         ONIKA_ASSUME_ALIGNED(rz_a);
-
-        if (storage.m_data.size() == 0) {
-          continue;
-        }
 
         // note that size > 0 (otherwise -> continue)
         uint64_t previous_a_id = InvalidId;

@@ -46,7 +46,7 @@ struct PolyhedraComputeVerticesFunctor<true> {
   }
 };
 
-// économiser les registres de xform
+// no xform member: saves registers when the domain is not deformed
 template <>
 struct PolyhedraComputeVerticesFunctor<false> {
   onika::cuda::span<shape> shps;

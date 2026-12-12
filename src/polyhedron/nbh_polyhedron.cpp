@@ -43,11 +43,9 @@ under the License.
 
 namespace exaDEM {
 using namespace exanb;
-template <typename GridT, class = AssertGridHasFields<GridT>>
+/** UseOBBTree: candidate sub-elements of a pair given by the OBB trees of the shapes (nbh_polyhedron_obb_tree). */
+template <bool UseOBBTree, typename GridT>
 class UpdateGridCellInteractionPolyhedron : public OperatorNode {
-  using ComputeFields = FieldSet<>;
-  static constexpr ComputeFields compute_field_set{};
-
   ADD_SLOT(GridT, grid, INPUT_OUTPUT, REQUIRED);
   ADD_SLOT(CellVertexField, cvf, INPUT, REQUIRED, DocString{"Store vertex positions for every polyhedron"});
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
@@ -60,22 +58,30 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
 
  public:
+  inline std::string operator_name() const { return UseOBBTree ? "nbh_polyhedron_obb_tree" : "nbh_polyhedron"; }
+
   inline std::string documentation() const final {
     return R"EOF(
         This function builds the list of interactions per particle (polyhedron). Interactions are between two particles or a particle and a driver. In this function, frictions and moments are updated if the interactions are still actived. Note that, a list of non-empty cells is built during this function.
+        nbh_polyhedron_obb_tree uses the OBB trees of the shapes to select the candidate vertices, edges and faces of
+        a pair of particles: the operator enable_obb_tree must be called before (in input_data).
 
         YAML example [no option]:
 
           - nbh_polyhedron
+          - nbh_polyhedron_obb_tree
        )EOF";
   }
 
   inline void check_slots() {
     if (drivers.has_value() && !domain->xform_is_identity()) {
       if (drivers->get_size() > 0) {
-        color_log::error("nbh_polyhedron",
+        color_log::error(operator_name(),
                          "Contact detection with drivers is deactivated when the simulation box is deformed.");
       }
+    }
+    if (UseOBBTree && !shapes_collection->use_obb_tree()) {
+      color_log::error(operator_name(), "The OBB trees of the shapes are not built: please use enable_obb_tree.");
     }
   }
 
@@ -109,6 +115,7 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
       PlaceholderInteraction item;
       item.clear_placeholder();
       InteractionManager manager;
+      std::vector<std::pair<subBox, subBox>> intersections;  // OBB tree only
 #pragma omp for schedule(dynamic)
       for (size_t ci = 0; ci < cell_size; ci++) {
         // reinit item
@@ -224,11 +231,9 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
         apply_cell_particle_neighbors(*grid, *chunk_neighbors, cell_a, loc_a, std::false_type() /* not symetric */,
                                       [&g, &vertex_fields, &cells, cell_a, &item, &shps, rVerlet, id_a, h_a, rx_a, ry_a,
                                        rz_a, t_a, orient_a, &vertex_cell_a, &add_contact, &manager, xform,
-                                       is_xform](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
+                                       is_xform, &intersections](size_t p_a, size_t cell_b, unsigned int p_b, size_t p_nbh_index) {
                                         // default value of the interaction studied (A or i -> B or j)
                                         const uint64_t id_nbh = cells[cell_b][field::id][p_b];
-                                        item.i().id_ = 666;
-                                        item.j().id_ = 666;
                                         item.pair_.ghost_ = InteractionPair::NotGhost;
                                         item.pair_.swap_ = false;
 
@@ -266,7 +271,12 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
                                                                      cells[cell_b][field::homothety][p_b],
                                                                      shps[cells[cell_b][field::type][p_b]],
                                                                      {p_b, vertex_cell_b}};
-                                        add_polyhedron_pair_interactions(side_a, side_b, rVerlet, item, add_contact);
+                                        if constexpr (UseOBBTree) {
+                                          add_polyhedron_pair_interactions_obb_tree(side_a, side_b, rVerlet, item,
+                                                                                    add_contact, intersections);
+                                        } else {
+                                          add_polyhedron_pair_interactions(side_a, side_b, rVerlet, item, add_contact);
+                                        }
                                       });
 
         manager.update_extra_storage<true>(storage);
@@ -278,9 +288,15 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
   }
 };
 
+template <class GridT>
+using NbhPolyhedron = UpdateGridCellInteractionPolyhedron<false, GridT>;
+template <class GridT>
+using NbhPolyhedronOBBTree = UpdateGridCellInteractionPolyhedron<true, GridT>;
+
 // === register factories ===
 ONIKA_AUTORUN_INIT(nbh_polyhedron) {
-  OperatorNodeFactory::instance()->register_factory("nbh_polyhedron",
-                                                    make_grid_variant_operator<UpdateGridCellInteractionPolyhedron>);
+  OperatorNodeFactory::instance()->register_factory("nbh_polyhedron", make_grid_variant_operator<NbhPolyhedron>);
+  OperatorNodeFactory::instance()->register_factory("nbh_polyhedron_obb_tree",
+                                                    make_grid_variant_operator<NbhPolyhedronOBBTree>);
 }
 }  // namespace exaDEM
