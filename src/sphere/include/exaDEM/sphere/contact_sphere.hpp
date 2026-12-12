@@ -121,10 +121,9 @@ struct ContactLawFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(t_i, t_j);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -225,10 +224,9 @@ struct ContactLawDriverFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(type, driver_idx);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
     if (contact) {
@@ -321,10 +319,9 @@ struct ContactLawRShapeDriverFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(type, driver_idx);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 

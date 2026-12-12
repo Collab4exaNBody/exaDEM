@@ -21,7 +21,6 @@ under the License.
 #include <onika/math/basic_types.h>
 
 #include <cmath>
-#include <stdexcept>
 
 #include <exaDEM/forcefield/common_kernels.hpp>
 #include <exaDEM/basic_type.hpp>
@@ -42,70 +41,7 @@ enum class CohesiveLawType {
   // stick ...
 };
 
-enum class LawComboType {
-  Hooke_None,
-  Hooke_Cohesive,
-  Hooke_DMT,
-
-  Hertz_None,
-  Hertz_Cohesive,
-  Hertz_DMT,
-
-  // JKR, stick, ...
-};
-
-template <LawComboType>
-struct LawComboTraits;
-
-#define EXADEM_LAW_COMBO_TRAITS(COMBO, HOOKE, HERTZ, COHESIVE, DMT) \
-  template <>                                                       \
-  struct LawComboTraits<LawComboType::COMBO> {                      \
-    static constexpr bool hooke = HOOKE;                            \
-    static constexpr bool hertz = HERTZ;                            \
-    static constexpr bool cohesive = COHESIVE;                      \
-    static constexpr bool dmt = DMT;                                \
-  };
-
-EXADEM_LAW_COMBO_TRAITS(Hooke_None, true, false, false, false)
-EXADEM_LAW_COMBO_TRAITS(Hooke_Cohesive, true, false, true, false)
-EXADEM_LAW_COMBO_TRAITS(Hooke_DMT, true, false, false, true)
-EXADEM_LAW_COMBO_TRAITS(Hertz_None, false, true, false, false)
-EXADEM_LAW_COMBO_TRAITS(Hertz_Cohesive, false, true, true, false)
-EXADEM_LAW_COMBO_TRAITS(Hertz_DMT, false, true, false, true)
-
-#undef EXADEM_LAW_COMBO_TRAITS
-
-constexpr LawComboType makeLawCombo(ContactLawType c, CohesiveLawType h) {
-  switch (c) {
-    case ContactLawType::Hooke:
-      switch (h) {
-        case CohesiveLawType::None:
-          return LawComboType::Hooke_None;
-        case CohesiveLawType::Cohesive:
-          return LawComboType::Hooke_Cohesive;
-        case CohesiveLawType::DMT:
-          return LawComboType::Hooke_DMT;
-      }
-      break;
-
-    case ContactLawType::Hertz:
-      switch (h) {
-        case CohesiveLawType::None:
-          return LawComboType::Hertz_None;
-        case CohesiveLawType::Cohesive:
-          return LawComboType::Hertz_Cohesive;
-        case CohesiveLawType::DMT:
-          return LawComboType::Hertz_DMT;
-      }
-      break;
-  }
-
-  throw std::logic_error("Unsupported law combination");
-}
-
 namespace exaDEM {
-
-ONIKA_HOST_DEVICE_FUNC inline void reset(Vec3d& in) { in = Vec3d{0.0, 0.0, 0.0}; }
 
 /**
  * @brief Applies the DMT (Derjaguin–Muller–Toporov) adhesion force to a contact.

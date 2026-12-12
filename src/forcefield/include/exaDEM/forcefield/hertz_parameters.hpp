@@ -56,7 +56,21 @@ inline double compute_reduced_young_modulus(double young1, double poisson1, doub
   return 1.0 / ((1.0 - poisson1 * poisson1) / young1 + (1.0 - poisson2 * poisson2) / young2);
 }
 
-inline bool operator==(HertzParams& a, HertzParams& b) {
+/** Prints a warning for each non-physical value (estar is checked by the contact operators). */
+inline void check_values(const HertzParams& p, const std::string& where) {
+  auto warn_if = [&where](bool c, const std::string& msg) {
+    if (c) color_log::warning(where, msg);
+  };
+  warn_if(p.estar_ < 0.0 || p.young_ < 0.0, "estar or young is negative.");
+  warn_if(p.young_ > 0.0 && (p.poisson_ <= -1.0 || p.poisson_ > 0.5), "poisson must be in ]-1, 0.5].");
+  warn_if(p.kt_ < 0.0 || p.kr_ < 0.0, "kt or kr is negative.");
+  warn_if(p.mu_ < 0.0, "mu is negative.");
+  warn_if(p.damp_rate_ < 0.0, "damp_rate is negative.");
+  warn_if(p.fc_ < 0.0 || p.dncut_ < 0.0 || p.gamma_ < 0.0, "fc, dncut or gamma is negative.");
+  warn_if(p.fc_ > 0.0 && p.dncut_ <= 0.0, "fc > 0 requires dncut > 0 (the cohesive law divides by dncut).");
+}
+
+inline bool operator==(const HertzParams& a, const HertzParams& b) {
   return (a.estar_ == b.estar_) && (a.young_ == b.young_) && (a.poisson_ == b.poisson_) && (a.kt_ == b.kt_) &&
          (a.kr_ == b.kr_) && (a.mu_ == b.mu_) && (a.damp_rate_ == b.damp_rate_) && (a.fc_ == b.fc_) &&
          (a.dncut_ == b.dncut_) && (a.gamma_ == b.gamma_);
@@ -91,13 +105,6 @@ inline std::string display(HertzParams& params) {
 inline void display_multimat(std::string typeA, std::string typeB, HertzParams& params) {
   std::string line_types = onika::format_string("| %12s | %12s |", typeA, typeB);
   lout << line_types << display(params) << std::endl;
-}
-
-template <typename STREAM>
-void streaming(STREAM& stream, HertzParams& params) {
-  stream << "{ estar: " << params.estar_ << ", kt: " << params.kt_ << ", kr: " << params.kr_
-         << ", damp_rate: " << params.damp_rate_ << ", dncut: " << params.dncut_ << ", fc: " << params.fc_
-         << ", gamma: " << params.gamma_ << " }";
 }
 
 }  // namespace exaDEM
@@ -137,18 +144,11 @@ struct convert<HertzParams> {
       return false;
     }
 
-    if (!node["dncut"] && !node["fc"]) {
-      v.dncut_ = 0.0;
-      v.fc_ = 0.0;
-    } else if (node["dncut"] && node["fc"]) {
+    if (node["dncut"]) {
       v.dncut_ = node["dncut"].as<Quantity>().convert();
+    }
+    if (node["fc"]) {
       v.fc_ = node["fc"].as<Quantity>().convert();
-    } else if (!node["dncut"]) {
-      lerr << "dncut is missing\n";
-      return false;
-    } else if (!node["fc"]) {
-      lerr << "fc is missing\n";
-      return false;
     }
 
     if (!node["kt"]) {
@@ -171,7 +171,7 @@ struct convert<HertzParams> {
     }
     v.mu_ = node["mu"].as<Quantity>().convert();
     v.damp_rate_ = node["damp_rate"].as<Quantity>().convert();
-
+    exaDEM::check_values(v, "HertzParams");
     return true;
   }
 };

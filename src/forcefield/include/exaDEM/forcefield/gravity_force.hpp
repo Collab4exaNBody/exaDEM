@@ -19,7 +19,6 @@ under the License.
 #pragma once
 
 #include <onika/math/basic_types.h>
-#include <onika/parallel/parallel_for.h>
 #include <exanb/compute/compute_cell_particles.h>
 #include <exaDEM/basic_type.hpp>
 
@@ -45,15 +44,6 @@ struct GravityForceFunctor {
   }
 };
 }  // namespace exaDEM
-
-namespace onika {
-namespace parallel {
-template <>
-struct ParallelForFunctorTraits<exaDEM::GravityForceDriverFunctor> {
-  static inline constexpr bool CudaCompatible = true;
-};
-}  // namespace parallel
-}  // namespace onika
 
 namespace exanb {
 template <>

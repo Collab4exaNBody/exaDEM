@@ -27,12 +27,14 @@ struct SingleMatContactParamsTAccessor {
   ONIKA_HOST_DEVICE_FUNC inline const ContactParamsT& operator()(int typeA, int typeB) const { return cpt_; }
 };
 
+// Row-major table: n_rows_ groups x size_ (groups or drivers)
 template <typename ContactParamsT>
 struct MultiMatContactParamsTAccessor {
   const ContactParamsT* cpt_;
+  const int n_rows_;
   const int size_;
   ONIKA_HOST_DEVICE_FUNC inline const ContactParamsT& operator()(int typeA, int typeB) const {
-    assert(typeA < size_);
+    assert(typeA < n_rows_);
     assert(typeB < size_);
     return cpt_[typeA * size_ + typeB];
   }

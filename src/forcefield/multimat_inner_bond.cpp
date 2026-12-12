@@ -36,9 +36,11 @@ class InnerBondParamsOp : public OperatorNode {
            DocString{"List of contact parameters for simulations with multiple materials"});
   ADD_SLOT(std::vector<uint32_t>, group1, INPUT, OPTIONAL, DocString{"List of group indices for the first particle."});
   ADD_SLOT(std::vector<uint32_t>, group2, INPUT, OPTIONAL, DocString{"List of group indices for the second particle."});
-  ADD_SLOT(std::vector<double>, kn, INPUT, OPTIONAL, DocString{"List of ln values."});
+  ADD_SLOT(uint32_t, n_groups, INPUT_OUTPUT, 1,
+           DocString{"Number of distinct groups, at least max(group1, group2) + 1 (written back)."});
+  ADD_SLOT(std::vector<double>, kn, INPUT, OPTIONAL, DocString{"List of kn values."});
   ADD_SLOT(std::vector<double>, kt, INPUT, OPTIONAL, DocString{"List of kt values."});
-  ADD_SLOT(std::vector<double>, damp_rate, INPUT, OPTIONAL, DocString{"List of en2 values."});
+  ADD_SLOT(std::vector<double>, damp_rate, INPUT, OPTIONAL, DocString{"List of damp_rate values."});
   ADD_SLOT(std::vector<double>, g, INPUT, OPTIONAL,
            DocString{"List of g values (mixed mode fracture energy release rate). Mutually exclusive with gn/gt."});
   ADD_SLOT(std::vector<double>, gn, INPUT, OPTIONAL,
@@ -88,14 +90,11 @@ class InnerBondParamsOp : public OperatorNode {
   inline void execute() final {
     MultiMatParamsT<InnerBondParams>& ibp = *multimat_ibp;
 
-    if (!group1.has_value() && !group2.has_value()) {
-      if (!default_config.has_value()) {
-        color_log::error(this->operator_name(),
-                         "You must define either a list for group combinations (group1, group2) or a default config.");
-      }
+    if (group1.has_value() != group2.has_value()) {
+      color_log::error(this->operator_name(), "group1 and group2 must be defined together.");
     }
 
-    if (group1.has_value() && group2.has_value()) {
+    if (group1.has_value()) {
       auto& groups_1 = *group1;
       int number_of_pairs = groups_1.size();
 
@@ -135,25 +134,28 @@ class InnerBondParamsOp : public OperatorNode {
       } else if (gn.has_value() && gt.has_value()) {
         check_lengths_match(gn, "gn");
         check_lengths_match(gt, "gt");
+        if (sigma.has_value()) {
+          color_log::warning(this->operator_name(), "\"sigma\" is ignored with \"gn\"/\"gt\" (it requires \"g\").");
+        }
       } else {
         color_log::error(this->operator_name(),
                          "You must define either \"g\", or both \"gn\" and \"gt\", or \"g\" and \"sigma\".");
       }
 
-      // Compute number of groups as max(group1, group2) + 1
       uint32_t max_group = 0;
       for (auto grp : groups_1) max_group = std::max(max_group, grp);
       for (auto grp : groups_2) max_group = std::max(max_group, grp);
-      int n_groups = static_cast<int>(max_group) + 1;
+      *n_groups = std::max<uint32_t>(*n_groups, max_group + 1);
+      const int n_grps = static_cast<int>(*n_groups);
 
       if (!default_config.has_value()) {
-        std::vector<std::vector<bool>> covered(n_groups, std::vector<bool>(n_groups, false));
+        std::vector<std::vector<bool>> covered(n_grps, std::vector<bool>(n_grps, false));
         for (int p = 0; p < number_of_pairs; p++) {
           int a = groups_1[p], b = groups_2[p];
           covered[a][b] = covered[b][a] = true;
         }
-        for (int i = 0; i < n_groups; i++) {
-          for (int j = i; j < n_groups; j++) {
+        for (int i = 0; i < n_grps; i++) {
+          for (int j = i; j < n_grps; j++) {
             if (!covered[i][j]) {
               color_log::warning(this->operator_name(), "Pair (" + std::to_string(i) + ", " + std::to_string(j) +
                                                             ") is not explicitly defined and no default_config is set"
@@ -164,9 +166,9 @@ class InnerBondParamsOp : public OperatorNode {
       }
 
       if (default_config.has_value()) {
-        ibp.setup_multimat(n_groups, *default_config);
+        ibp.setup_multimat(n_grps, *default_config);
       } else {
-        ibp.setup_multimat(n_groups);
+        ibp.setup_multimat(n_grps);
       }
 
       for (int p = 0; p < number_of_pairs; p++) {
@@ -195,18 +197,15 @@ class InnerBondParamsOp : public OperatorNode {
         ibp.register_multimat(g1, g2, params);
       }
     } else if (default_config.has_value()) {
-      ibp.setup_multimat(1, *default_config);
+      ibp.setup_multimat(static_cast<int>(*n_groups), *default_config);
     } else {
       color_log::error(this->operator_name(),
                        "You must define either a list for group combinations (group1, group2) or a default config.");
     }
 
-    bool multimat_mode = true;
-    bool driver_mode = false;
-
-    ibp.check_completeness(multimat_mode, driver_mode);
+    ibp.check_completeness(true, false);
     if (*verbosity) {
-      ibp.display(multimat_mode, driver_mode);
+      ibp.display(true, false);
     }
   }
 };

@@ -100,11 +100,6 @@ UNIT_TEST(normal_force_cohesive) {
   CHECK_VEC3_NEAR(compute_normal_force<true>(1000.0, 2.0, 10.0, -0.01, -2.0, n), (Vec3d{-2, 0, 0}), tol);
 }
 
-UNIT_TEST(normal_force_value_with_cohesive_force) {
-  CHECK_NEAR(compute_normal_force_value_with_cohesive_force(1000.0, 2.0, 10.0, -0.01, 0.5), 13.0, tol);
-  CHECK_NEAR(compute_normal_force_value_with_cohesive_force(1000.0, 2.0, 10.0, -0.01, -2.0), -2.0, tol);  // >= -fc
-}
-
 // ============================================================
 // === Tangential force and Coulomb criterion
 // ============================================================

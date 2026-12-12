@@ -147,6 +147,7 @@ class ComputeContactClassifierSphereHertz : public OperatorNode {
 
   /** checks that the reduced Young modulus is defined */
   void check_hertz_parameters() {
+    multimat_hertz_cp->check_drivers(drivers->get_size(), opertor_name());
     for (size_t i = 0; i < multimat_hertz_cp->multimat_cp_.size(); i++) {
       if (multimat_hertz_cp->multimat_cp_[i].estar_ <= 0.0) {
         color_log::error(opertor_name(), "The reduced Young modulus (estar) of the pair of groups " +

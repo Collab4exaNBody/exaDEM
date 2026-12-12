@@ -42,24 +42,25 @@ struct MultiMatParamsT {
   exanb::ParticleTypeMap driver_map_;          //< Maps driver types to driver indices
   ReverseParticleTypeMap reverse_type_map_;    //< Maps material indices back to particle type names
   ReverseParticleTypeMap reverse_driver_map_;  //< Maps driver indices back to driver type names
-  int number_of_groups_;                       //< Number of unique groups in the simulation
-  int number_of_drivers_;                      //< Number of unique driver types in the simulation
+  int number_of_groups_ = 0;                   //< Number of unique groups in the simulation
+  int number_of_drivers_ = 0;                  //< Number of drivers (drivers_cp_ is set up)
 
   /**
    * @brief Returns the number of groups.
    */
-  int size_groups() {
+  int size_groups() const {
     assert(static_cast<int>(multimat_cp_.size()) >= number_of_groups_ * number_of_groups_);
     return number_of_groups_;
   }
 
-  /**
-   * @brief Returns the number of driver types.
-   */
-  int size_drivers() {
-    assert(driver_map_.size() == reverse_driver_map_.size());
-    assert(static_cast<int>(driver_map_.size()) >= number_of_drivers_);
-    return number_of_drivers_;
+  /** Stops if the (group, driver) parameters do not cover the n_drivers drivers of the simulation. */
+  void check_drivers(size_t n_drivers, const std::string& operator_name) const {
+    if (n_drivers > static_cast<size_t>(number_of_drivers_)) {
+      color_log::error(operator_name, "The contact parameters are defined for " + std::to_string(number_of_drivers_) +
+                                          " driver(s), but the simulation has " + std::to_string(n_drivers) +
+                                          " driver(s). Please use drivers_contact_params (or "
+                                          "drivers_contact_params_hertz) after the drivers are set up.");
+    }
   }
 
   /**
@@ -67,7 +68,7 @@ struct MultiMatParamsT {
    * @return Accessor to the material-to-material contact parameters.
    */
   MultiMatContactParamsTAccessor<ContactParamsT> get_multimat_accessor() const {
-    MultiMatContactParamsTAccessor<ContactParamsT> res = {multimat_cp_.data(), number_of_groups_};
+    MultiMatContactParamsTAccessor<ContactParamsT> res = {multimat_cp_.data(), number_of_groups_, number_of_groups_};
     return res;
   }
 
@@ -76,7 +77,7 @@ struct MultiMatParamsT {
    * @return Accessor to the driver-to-material contact parameters.
    */
   MultiMatContactParamsTAccessor<ContactParamsT> get_drivers_accessor() const {
-    MultiMatContactParamsTAccessor<ContactParamsT> res = {drivers_cp_.data(), number_of_drivers_};
+    MultiMatContactParamsTAccessor<ContactParamsT> res = {drivers_cp_.data(), number_of_groups_, number_of_drivers_};
     return res;
   }
 
@@ -107,7 +108,7 @@ struct MultiMatParamsT {
    */
   void setup_multimat(int n_groups, ContactParamsT cp = {}) {
     number_of_groups_ = n_groups;
-    multimat_cp_.resize(number_of_groups_ * number_of_groups_, cp);
+    multimat_cp_.assign(number_of_groups_ * number_of_groups_, cp);
   }
 
   void setup_multimat(const exanb::ParticleTypeMap& input_map, ContactParamsT cp = {}) {
@@ -131,12 +132,16 @@ struct MultiMatParamsT {
    */
   void setup_drivers(const exanb::ParticleTypeMap& input_map, ContactParamsT cp = {}) {
     driver_map_ = input_map;
+    reverse_driver_map_.clear();
     for (auto it : driver_map_) {
       reverse_driver_map_[it.second] = it.first;
     }
     number_of_drivers_ = input_map.size();
-    assert(number_of_groups_ > 0);
-    drivers_cp_.resize(number_of_drivers_ * number_of_groups_, cp);
+    if (number_of_groups_ <= 0) {
+      color_log::error("MultiMatParamsT::setup_drivers",
+                       "The group-to-group contact parameters must be defined before the drivers ones.");
+    }
+    drivers_cp_.assign(number_of_drivers_ * number_of_groups_, cp);
   }
 
   /**
@@ -178,7 +183,8 @@ struct MultiMatParamsT {
    * @param mat2 The index of the second material.
    * @param cp The contact parameters to be registered for the interaction.
    */
-  void register_multimat(int group1, int group2, ContactParamsT& cp) {
+  void register_multimat(int group1, int group2, const ContactParamsT& cp) {
+    check_values(cp, "pair (group: " + std::to_string(group1) + ", group: " + std::to_string(group2) + ")");
     int id = get_idx_multimat(group1, group2);
     multimat_cp_[id] = cp;
     id = get_idx_multimat(group2, group1);
@@ -194,7 +200,14 @@ struct MultiMatParamsT {
    * @param driver The index of the driver.
    * @param cp The contact parameters to be registered for the interaction.
    */
-  void register_driver(int group, int driver, ContactParamsT& cp) {
+  void register_driver(int group, int driver, const ContactParamsT& cp) {
+    if (group < 0 || group >= number_of_groups_ || driver < 0 || driver >= number_of_drivers_) {
+      color_log::error("MultiMatParamsT::register_driver",
+                       "The pair (group: " + std::to_string(group) + ", driver: " + std::to_string(driver) +
+                           ") is out of range (" + std::to_string(number_of_groups_) + " group(s), " +
+                           std::to_string(number_of_drivers_) + " driver(s)).");
+    }
+    check_values(cp, "pair (group: " + std::to_string(group) + ", driver: " + std::to_string(driver) + ")");
     int id = get_idx_drivers(group, driver);
     drivers_cp_[id] = cp;
   }
@@ -260,11 +273,11 @@ struct MultiMatParamsT {
 
     // Loop through all groups
     for (int g1 = 0; g1 < number_of_groups_; g1++) {
-      // Display group-to-group parameters
-      for (int g2 = 0; g2 <= g1; g2++) /** symmetric definition */
-      {
-        ContactParamsT& cp = multimat_cp_[this->get_idx_multimat(g1, g2)];
-        display_multimat(group_name(g1), group_name(g2), cp);
+      if (multimat_mode) {
+        for (int g2 = 0; g2 <= g1; g2++) /** symmetric definition */
+        {
+          display_multimat(group_name(g1), group_name(g2), multimat_cp_[this->get_idx_multimat(g1, g2)]);
+        }
       }
 
       // Display driver-to-group parameters
@@ -277,26 +290,5 @@ struct MultiMatParamsT {
     display_end_table<ContactParamsT>();
   }
 
-  /**
-   * @brief Retrieves the contact parameters for a material-to-material interaction.
-   *
-   * @param mat1 The index of the first material.
-   * @param mat2 The index of the second material.
-   * @return A reference to the contact parameters for the material-to-material interaction.
-   */
-  ONIKA_HOST_DEVICE_FUNC inline ContactParamsT& get_multimat_cp(int group1, int group2) const {
-    return multimat_cp_[this->get_idx_multimat(group1, group2)];
-  }
-
-  /**
-   * @brief Retrieves the contact parameters for a driver-to-group interaction.
-   *
-   * @param group The group index of the particle.
-   * @param driver The index of the driver.
-   * @return A reference to the contact parameters for the driver-to-group interaction.
-   */
-  ONIKA_HOST_DEVICE_FUNC inline ContactParamsT& get_drivers_cp(int group, int driver) const {
-    return drivers_cp_[this->get_idx_drivers(group, driver)];
-  }
 };
 }  // namespace exaDEM

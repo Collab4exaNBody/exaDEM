@@ -139,10 +139,9 @@ struct ContactLawFunc {
     ContactParams cp = cpa(group_i, group_j);
     cp.kn_ *= item[attr::weight];
     cp.kt_ *= item[attr::weight];
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -155,7 +154,7 @@ struct ContactLawFunc {
       double rad_j = shp_j.minkowski(h_j);
 
       const double meff = compute_effective_mass(m_i, m_j);
-      const double reff = compute_effective_mass(rad_i, rad_j);
+      const double reff = compute_effective_radius(rad_i, rad_j);
 
       contact_force_core<ContactLaw, CohesiveLaw>(dn, n, dt, cp, meff, reff, item[attr::friction], contact_position, ri,
                                                   vi, f, item[attr::moment], vrot_i,  // particle 1
@@ -240,10 +239,9 @@ struct ContactLawDriverFunc {
 
     // === Contact Force Parameters
     const auto& cp = cpa(group, driver_idx);
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -348,10 +346,9 @@ struct ContactLawRShapeDriverFunc {
 
     // === Contact Force Parameters
     const auto& cp = cpa(group, driver_idx);
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     // === if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
