@@ -58,7 +58,7 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
                      "polyhedra. Faster for shapes with many vertices. Usually set in the global section."});
   ADD_SLOT(double, rcut_inc, INPUT, REQUIRED,
            DocString{"value added to the search distance to update neighbor list less frequently. in physical space"});
-  ADD_SLOT(Drivers, drivers, INPUT, REQUIRED, DocString{"List of Drivers"});
+  ADD_SLOT(Drivers, drivers, INPUT_OUTPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
 
  public:
