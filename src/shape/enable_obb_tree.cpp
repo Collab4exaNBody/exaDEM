@@ -27,12 +27,12 @@ using namespace exanb;
 class EnableOBBTree : public OperatorNode {
   ADD_SLOT(shapes, shapes_collection, INPUT_OUTPUT, REQUIRED, DocString{"Collection of shapes"});
   ADD_SLOT(bool, verbosity, INPUT, false, PRIVATE);
-  ADD_SLOT(bool, enable_obb_tree, OUTPUT);
 
  public:
   inline std::string documentation() const final {
     return R"EOF( 
-        This operator initializes for each shape its OBBtree.
+        This operator builds the OBB tree of every shape. It is optional: nbh_polyhedron builds the missing
+        OBB trees itself when the global variable enable_obb_tree is true.
 
         YAML example:
 
@@ -41,18 +41,7 @@ class EnableOBBTree : public OperatorNode {
     	)EOF";
   }
 
-  inline void execute() final {
-    auto& shapes = *shapes_collection;
-    shapes.enable_obb_tree();
-    for (size_t sid = 0; sid < shapes.size(); sid++) {
-      shape* shp = shapes[sid];
-      shp->buildOBBtree();
-      if (*verbosity) {
-        lout << "Build OBBTree for the shape " << shp->name_ << "." << std::endl;
-      }
-    }
-    *enable_obb_tree = true;
-  };
+  inline void execute() final { shapes_collection->build_missing_obb_trees(*verbosity); }
 };
 
 // === register factories ===

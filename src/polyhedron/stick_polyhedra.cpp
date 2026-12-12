@@ -40,23 +40,20 @@ under the License.
 
 namespace exaDEM {
 using namespace exanb;
-Vec3d normalize(Vec3d&& in) {
-  const double inv_norm = 1.0 / norm(in);
-  return in * inv_norm;
-}
+namespace {
+inline Vec3d unit_normal(const Vec3d& in) { return in / norm(in); }
+}  // namespace
 
 template <typename GridT, class = AssertGridHasFields<GridT, field::_cluster>>
 class StickPolyhedraOperator : public OperatorNode {
-  using ComputeFields = FieldSet<>;
-  static constexpr ComputeFields compute_field_set{};
-
   ADD_SLOT(GridT, grid, INPUT_OUTPUT, REQUIRED);
   ADD_SLOT(CellVertexField, cvf, INPUT, REQUIRED, DocString{"Store vertex positions for every polyhedron"});
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
   ADD_SLOT(exanb::GridChunkNeighbors, chunk_neighbors, INPUT, OPTIONAL, DocString{"Neighbor list"});
   ADD_SLOT(GridCellParticleInteraction, ges, INPUT_OUTPUT, DocString{"Interaction list"});
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
-  ADD_SLOT(double, sticking_threshold, INPUT, REQUIRED, DocString{""});
+  ADD_SLOT(double, sticking_threshold, INPUT, REQUIRED,
+           DocString{"Two facing vertices are bonded if their distance dn is lower than this threshold."});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
   ADD_SLOT(MultiMatParamsT<InnerBondParams>, multimat_ibp, INPUT, REQUIRED,
            DocString{"List of inner bond parameters for simulations with multiple materials"});
@@ -64,6 +61,14 @@ class StickPolyhedraOperator : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
+        This operator bonds the polyhedra of a same cluster: for every pair of parallel faces with the same number of
+        vertices and the same area, the facing vertices closer than sticking_threshold are linked by InnerBond
+        interactions (with the rupture criterion of inner_bond_params). All the previous interactions are replaced.
+
+        YAML example:
+
+          - stick_polyhedra:
+             sticking_threshold: 1e-6
        )EOF";
   }
 
@@ -147,7 +152,7 @@ class StickPolyhedraOperator : public OperatorNode {
         const auto* __restrict__ g_i = cells[cell_i][field::group];
         ONIKA_ASSUME_ALIGNED(g_i);
         const auto* __restrict__ h_i = cells[cell_i][field::homothety];
-        ONIKA_ASSUME_ALIGNED(t_i);
+        ONIKA_ASSUME_ALIGNED(h_i);
         const auto* __restrict__ cluster_i = cells[cell_i][field::cluster];
         ONIKA_ASSUME_ALIGNED(cluster_i);
 
@@ -258,7 +263,7 @@ class StickPolyhedraOperator : public OperatorNode {
                 Vec3d vj0 = vertices_j[vj[0]];
                 Vec3d vj1 = vertices_j[vj[1]];
                 Vec3d vj2 = vertices_j[vj[2]];
-                nj_cache[j] = normalize(cross(vj1 - vj0, vj2 - vj0));
+                nj_cache[j] = unit_normal(cross(vj1 - vj0, vj2 - vj0));
               }
 
               for (int i = 0; i < nfi && !found; i++) {
@@ -270,7 +275,7 @@ class StickPolyhedraOperator : public OperatorNode {
                 Vec3d vi1 = vertices_i[vi[1]];
                 Vec3d vi2 = vertices_i[vi[2]];
 
-                Vec3d ni = normalize(cross(vi1 - vi0, vi2 - vi0));
+                Vec3d ni = unit_normal(cross(vi1 - vi0, vi2 - vi0));
                 const double area_i = shpi->get_face_area(i);
 
                 for (int j = 0; j < nfj && !found; j++) {
@@ -299,8 +304,8 @@ class StickPolyhedraOperator : public OperatorNode {
                   // define the interface fracture criterion
                   // MixedMode:     En + Et > 2.0 * area * g  (g stored in gn)
                   // SeparateModes: En > 2.0 * area * gn and Et > 2.0 * area * gt
-                  // VT A MODIFIER
-                  const double area = pi.id_ < pj.id_ ? shpi->get_face_area(i, hi) : shpj->get_face_area(j, hj);
+                  // area of the face of i (id_i < id_j)
+                  const double area = shpi->get_face_area(i, hi);
                   RuptureCriteria& criterion = item.as<InnerBondInteraction>()[attr::criterion];
                   criterion.mode_ = ibp.mode_;
                   switch (ibp.mode_) {
@@ -322,7 +327,6 @@ class StickPolyhedraOperator : public OperatorNode {
                   found = true;
 
                   for (int ivf = 0; ivf < size_i; ivf++) {
-                    [[maybe_unused]] bool vertex_not_found = true;
                     for (int jvf = 0; jvf < size_j; jvf++) {
                       assert(vi[ivf] < shpi->get_number_of_vertices());
                       assert(vj[jvf] < shpj->get_number_of_vertices());
@@ -330,7 +334,6 @@ class StickPolyhedraOperator : public OperatorNode {
                           detection_vertex_vertex(vertices_i, hi, vi[ivf], shpi, vertices_j, hj, vj[jvf], shpj);
                       if (contact.dn <= dn_crit) {
                         add_contact(local, item, vi[ivf], vj[jvf], contact.dn);
-                        vertex_not_found = false;
                         break;
                       }
                     }

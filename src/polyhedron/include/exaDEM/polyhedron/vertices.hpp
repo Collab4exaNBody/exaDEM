@@ -43,23 +43,7 @@ struct VertexField {
   }
 
   /**
-   * @brief Accesses a vertex value (non-const version).
-   * @param pid Particle index
-   * @param vid Vertex index (within particle)
-   */
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d operator()(int pid, int vid)
-#if defined(__GNUC__)
-      __attribute__((always_inline))
-#endif
-  {
-    assert(vid < n_vertices_);
-    int i = pid + 3 * n_particles_ * vid;
-    double* const __restrict__ data = onika::cuda::vector_data(vertices_);
-    return Vec3d{data[i], data[i + n_particles_], data[i + 2 * n_particles_]};
-  }
-
-  /**
-   * @brief Accesses a vertex value (const version).
+   * @brief Accesses a vertex value.
    * @param pid Particle index
    * @param vid Vertex index (within particle)
    */
@@ -101,23 +85,15 @@ struct ParticleVertexView {
   size_t pid_;          /**< Particle ID */
   VertexField& buffer_; /**< Reference to the vertex field buffer */
 
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d operator[](int vid) __attribute__((always_inline))
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d operator[](int vid) const
 #if defined(__GNUC__)
-  __attribute__((always_inline))
+      __attribute__((always_inline))
 #endif
   {
     return buffer_(pid_, vid);
   }
 
-  ONIKA_HOST_DEVICE_FUNC inline const Vec3d operator[](int vid) const __attribute__((always_inline))
-#if defined(__GNUC__)
-  __attribute__((always_inline))
-#endif
-  {
-    return buffer_(pid_, vid);
-  }
-
-  ONIKA_HOST_DEVICE_FUNC inline void set(Vec3d& vertex, int vid) { buffer_.set(vertex, pid_, vid); }
+  ONIKA_HOST_DEVICE_FUNC inline void set(const Vec3d& vertex, int vid) { buffer_.set(vertex, pid_, vid); }
 };
 
 /**

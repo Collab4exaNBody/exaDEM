@@ -20,6 +20,7 @@ under the License.
 #include <onika/cuda/cuda.h>
 #include <onika/cuda/cuda_math.h>
 #include <onika/cuda/stl_adaptors.h>
+#include <onika/math/quaternion_to_matrix.h>
 #include <onika/memory/allocator.h>
 
 // exanb
@@ -91,15 +92,16 @@ struct ReduceMaxVertexDisplacementFunctor {
       center_displ = xform_ * center_displ;
     }
 
-    constexpr Vec3d origin = {0.0, 0.0, 0.0};
+    // vertex displacement: center_displ + h * (R_new - R_old) * v, counted once per particle
+    const Mat3d drot =
+        onika::math::quaternion_to_matrix(orientation) - onika::math::quaternion_to_matrix(old_orientation);
     const auto& shp = shps_[type];
     const int nv = shp.get_number_of_vertices();
     for (int v = 0; v < nv; v++) {
-      const Vec3d old_vertex = shp.get_vertex(v, origin, homothety, old_orientation);
-      const Vec3d new_vertex = shp.get_vertex(v, center_displ, homothety, orientation);
-      const Vec3d dr = new_vertex - old_vertex;
+      const Vec3d dr = center_displ + homothety * (drot * shp.get_vertex(v));
       if (dot(dr, dr) >= threshold_sqr_) {
         ++count_over_dist2;
+        break;
       }
     }
   }

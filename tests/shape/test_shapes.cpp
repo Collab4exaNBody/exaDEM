@@ -120,10 +120,13 @@ UNIT_TEST(add_shape_copies) {
   CHECK_NEAR(shps[0]->get_vertex(6).x, 0.5, 1e-14);
 }
 
-UNIT_TEST(enable_obb_tree) {
+UNIT_TEST(build_missing_obb_trees) {
   shapes shps;
-  shps.enable_obb_tree();
+  shps.add_shape(make_cube("cube"));
+  CHECK(shps[0]->obbtree_.root == nullptr);
+  shps.build_missing_obb_trees();
   CHECK(shps.use_obb_tree());
+  CHECK(shps[0]->obbtree_.root != nullptr);
 }
 
 // ============================================================
