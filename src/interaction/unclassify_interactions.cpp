@@ -30,20 +30,41 @@ under the License.
 namespace exaDEM {
 using namespace exanb;
 
+/** @brief Range [begin, end) of the interactions owned by particle p in a cell (sorted by owner p), cached for
+ * consecutive lookups of the same (cell, p). */
+struct OwnerRangeCache {
+  uint32_t cell_ = std::numeric_limits<uint32_t>::max();
+  uint16_t p_ = std::numeric_limits<uint16_t>::max();
+  PlaceholderInteraction* begin_ = nullptr;
+  PlaceholderInteraction* end_ = nullptr;
+
+  struct OwnerLess {
+    bool operator()(const PlaceholderInteraction& I, uint16_t p) const { return I.owner().p_ < p; }
+    bool operator()(uint16_t p, const PlaceholderInteraction& I) const { return p < I.owner().p_; }
+  };
+
+  void find(GridCellParticleInteraction& ges, uint32_t cell, uint16_t p) {
+    if (cell == cell_ && p == p_) {
+      return;
+    }
+    auto& data = ges.m_data[cell].m_data;
+    PlaceholderInteraction* first = onika::cuda::vector_data(data);
+    PlaceholderInteraction* last = first + onika::cuda::vector_size(data);
+    auto range = std::equal_range(first, last, p, OwnerLess{});
+    cell_ = cell;
+    p_ = p;
+    begin_ = range.first;
+    end_ = range.second;
+  }
+};
+
 /** @brief Function to unclassify interactions */
 struct UnclassifyFunc {
   size_t size_limit_ = std::numeric_limits<size_t>::max();
 
   template <InteractionType IT>
   void operator()(ClassifierContainer<IT>& container, GridCellParticleInteraction& ges) {
-    using namespace onika::cuda;
-    auto& ces = ges.m_data;
-    constexpr uint32_t InvalidCell = std::numeric_limits<uint32_t>::max();
-    constexpr uint16_t InvalidP = std::numeric_limits<uint16_t>::max();
-    uint32_t previous_cell = InvalidCell;
-    uint16_t previous_owner_p = InvalidP;
-    size_t previous_start = 0, previous_end = 0;
-    PlaceholderInteraction* previous_data_i_ptr = nullptr;
+    OwnerRangeCache range;
     const size_t n_interactions = std::min(container.size(), size_limit_);
 #pragma omp for schedule(guided) nowait
     for (size_t it = 0; it < n_interactions; it++) {
@@ -52,56 +73,12 @@ struct UnclassifyFunc {
       // Only active interactions should be updated.
       // If an interaction is not active, it means it has been removed / recomputed (nbh operators).
       if (item1.active()) {
-        const uint32_t cell_i = item1.pair_.owner().cell_;
-        // belonging to the same owner particle
-        const uint16_t owner_p = item1.pair_.owner().p_;
-
-        size_t start, end;
-        PlaceholderInteraction* __restrict__ data_i_ptr;
-        if (cell_i == previous_cell && owner_p == previous_owner_p) {
-          start = previous_start;
-          end = previous_end;
-          data_i_ptr = previous_data_i_ptr;
-        } else {
-          auto& celli = ces[cell_i];
-          const unsigned int ni = vector_size(celli.m_data);
-          data_i_ptr = vector_data(celli.m_data);
-
-          // Binary search
-          // lower_bound
-          size_t lo = 0, hi = ni;
-          while (lo < hi) {
-            size_t mid = lo + (hi - lo) / 2;
-            if (data_i_ptr[mid].owner().p_ < owner_p) {
-              lo = mid + 1;
-            } else
-              hi = mid;
-          }
-          start = lo;
-
-          // upper_bound
-          hi = ni;
-          while (lo < hi) {
-            size_t mid = lo + (hi - lo) / 2;
-            if (data_i_ptr[mid].owner().p_ <= owner_p) {
-              lo = mid + 1;
-            } else {
-              hi = mid;
-            }
-          }
-          end = lo;
-
-          previous_cell = cell_i;
-          previous_owner_p = owner_p;
-          previous_start = start;
-          previous_end = end;
-          previous_data_i_ptr = data_i_ptr;
-        }
+        range.find(ges, item1.pair_.owner().cell_, item1.pair_.owner().p_);
 
         // Linear search
         bool found = false;
-        for (size_t it2 = start; it2 < end; it2++) {
-          auto& item2 = (data_i_ptr[it2]).convert<IT>();
+        for (auto* it2 = range.begin_; it2 != range.end_; ++it2) {
+          auto& item2 = it2->convert<IT>();
           assert(item2.pair_.consistent());  // Check if the interaction is correctly formed before updating
           // Only one interaction should match.
           if (item1 == item2) {
@@ -110,10 +87,9 @@ struct UnclassifyFunc {
             if (item2.type() >= InteractionTypeId::NTypesParticleParticle &&
                 item2.type() != InteractionTypeId::InnerBondId) {
               item2.print();
-              color_log::error(
-                  "unclassify",
-                  "Interaction type became invalid right after unclassify write: " + std::to_string(item2.type()) +
-                      " (cell: " + std::to_string(item1.pair_.owner().cell_) + ", it2: " + std::to_string(it2) + ")");
+              color_log::error("unclassify", "Interaction type became invalid right after unclassify write: " +
+                                                 std::to_string(item2.type()) +
+                                                 " (cell: " + std::to_string(item1.pair_.owner().cell_) + ")");
             }
             found = true;
             break;
@@ -134,17 +110,7 @@ struct UnclassifyFunc {
 template <>
 inline void UnclassifyFunc::operator()<InteractionType::InnerBond>(
     ClassifierContainer<InteractionType::InnerBond>& container, GridCellParticleInteraction& ges) {
-  using namespace onika::cuda;
-  auto& ces = ges.m_data;  // Reference to cells containing interactions
-                           // Parallel loop to process interactions within a wave
-  // Cache of the (cell, owner_p) range located for the previous interaction (see the generic
-  // operator() above for the rationale).
-  constexpr uint32_t InvalidCell = std::numeric_limits<uint32_t>::max();
-  constexpr uint16_t InvalidP = std::numeric_limits<uint16_t>::max();
-  uint32_t previous_cell = InvalidCell;
-  uint16_t previous_owner_p = InvalidP;
-  size_t previous_start = 0, previous_end = 0;
-  PlaceholderInteraction* previous_data_i_ptr = nullptr;
+  OwnerRangeCache range;
 #pragma omp for schedule(guided) nowait
   for (size_t it = 0; it < container.size(); it++) {
     auto item1 = container[it];
@@ -153,55 +119,12 @@ inline void UnclassifyFunc::operator()<InteractionType::InnerBond>(
       item1.print();
       color_log::error("unclassify", "One active interaction is illformed in the classified wave");
     }
-    const uint32_t cell_i = item1.pair_.owner().cell_;
-    const uint16_t owner_p = item1.pair_.owner().p_;
-
-    size_t start, end;
-    PlaceholderInteraction* __restrict__ data_i_ptr;
-    if (cell_i == previous_cell && owner_p == previous_owner_p) {
-      start = previous_start;
-      end = previous_end;
-      data_i_ptr = previous_data_i_ptr;
-    } else {
-      auto& celli = ces[cell_i];
-      const unsigned int ni = vector_size(celli.m_data);
-      data_i_ptr = vector_data(celli.m_data);
-
-      // Binary search: narrow down to the entries sharing the same owner particle before
-      // scanning for the exact (owner, partner) pair match, instead of scanning the whole cell
-      // (which mixes every interaction type, not just inner bonds).
-      size_t lo = 0, hi = ni;
-      while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (data_i_ptr[mid].owner().p_ < owner_p) {
-          lo = mid + 1;
-        } else
-          hi = mid;
-      }
-      start = lo;
-
-      hi = ni;
-      while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        if (data_i_ptr[mid].owner().p_ <= owner_p) {
-          lo = mid + 1;
-        } else {
-          hi = mid;
-        }
-      }
-      end = lo;
-
-      previous_cell = cell_i;
-      previous_owner_p = owner_p;
-      previous_start = start;
-      previous_end = end;
-      previous_data_i_ptr = data_i_ptr;
-    }
+    range.find(ges, item1.pair_.owner().cell_, item1.pair_.owner().p_);
 
     // Iterate through interactions sharing the same owner particle to find the matching one.
     bool found = false;
-    for (size_t it2 = start; it2 < end; it2++) {
-      PlaceholderInteraction& item2 = data_i_ptr[it2];
+    for (auto* it2 = range.begin_; it2 != range.end_; ++it2) {
+      PlaceholderInteraction& item2 = *it2;
       // Only one interaction should match.
       if (item1.pair_ == item2.pair_) {
         found = true;

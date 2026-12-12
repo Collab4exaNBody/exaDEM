@@ -41,7 +41,11 @@ class ClassificationInteractionGhost : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-       This operator ...
+       This operator appends the interactions of the ghost cells to the classifier.
+
+       YAML example [no option]:
+
+         - classify_interaction_ghost
        )EOF";
   }
 
@@ -65,7 +69,6 @@ class ClassificationInteractionGhost : public OperatorNode {
       n_threads = omp_get_num_threads();
     }
 
-    InteractionBuffers buffer;
     std::vector<std::array<std::pair<size_t, size_t>, ntypes>> bounds;
     bounds.resize(n_threads);
     std::array<size_t, ntypes> old_size;
@@ -73,7 +76,6 @@ class ClassificationInteractionGhost : public OperatorNode {
       old_size[typeID] = classifier.get_size(typeID);
     }
 
-    // Reset Interaction within the grid ghost layer
 #pragma omp parallel
     {
       size_t threads = omp_get_thread_num();
@@ -83,10 +85,8 @@ class ClassificationInteractionGhost : public OperatorNode {
         if (!g.is_ghost_cell(i)) {
           continue;
         }
-        CellExtraDynamicDataStorageT<PlaceholderInteraction>& storage = interaction_cells[i];
-        auto& data = storage.m_data;
-        for (size_t i = 0; i < data.size(); i++) {
-          TmpBuff[data[i].type()].push_back(data[i]);
+        for (auto& item : interaction_cells[i].m_data) {
+          TmpBuff[item.type()].push_back(item);
         }
       }
 

@@ -47,7 +47,7 @@ struct Interaction {
   InteractionPair pair_; /**< The InteractionPair structure containing information about the interacting particles and
                            the type of interaction. */
   // specialized members, accessed through operator[] with the tags declared above, e.g. It[attr::moment]
-  EXADEM_INTERACTION_TUPLE_TYPE(EXADEM_INTERACTION_FIELDS) fm_ = {};
+  EXADEM_INTERACTION_TUPLE_TYPE(EXADEM_INTERACTION_FIELDS) fm_ = { {0, 0, 0}, {0, 0, 0}, 1.0 };
   EXADEM_INTERACTION_FIELD_ACCESSOR(EXADEM_INTERACTION_FIELDS)
 
   /** @brief Get the first particle location.
@@ -80,7 +80,6 @@ struct Interaction {
   /** @brief Get the type of the interaction.
    * [return] The type of the interaction.
    */
-  ONIKA_HOST_DEVICE_FUNC inline uint16_t type() { return pair_.type_; }
   ONIKA_HOST_DEVICE_FUNC inline uint16_t type() const { return pair_.type_; }
 
   /** @brief Get the cell index associated with the interaction.
@@ -114,7 +113,6 @@ struct Interaction {
    * A persistent interaction is an interaction that should be kept in the InteractionManager list even if it is not
    * active anymore. [return] False
    */
-  ONIKA_HOST_DEVICE_FUNC bool persistent() { return false; }
   ONIKA_HOST_DEVICE_FUNC bool persistent() const { return false; }
 
   /** @brief Check if the interaction should ignore other interactions.
@@ -142,41 +140,22 @@ struct Interaction {
   /**
    * @brief Displays the Interaction data.
    */
-  void print() {
-    pair_.print();
-    std::cout << "Friction: " << (*this)[attr::friction] << ", Moment: " << (*this)[attr::moment] << ")" << std::endl;
-  }
-
-  /**
-   * @brief Displays the Interaction data.
-   */
   void print() const {
     pair_.print();
-    std::cout << "Friction: " << (*this)[attr::friction] << ", Moment: " << (*this)[attr::moment] << ")" << std::endl;
+    std::cout << "Friction: " << (*this)[attr::friction] << ", Moment: " << (*this)[attr::moment]
+              << ", Weight: " << (*this)[attr::weight] << std::endl;
   }
 
   /** @brief Updates the interaction with the values from another interaction.
    * [param] I The interaction to update from.
    */
-  ONIKA_HOST_DEVICE_FUNC void update(Interaction& I) { this->fm_ = I.fm_; }
-
-  /** @brief Checks if two interactions are equal.
-   * [param] I The interaction to compare with.
-   * [return] True if the interactions are equal, false otherwise.
-   */
-  ONIKA_HOST_DEVICE_FUNC bool operator==(Interaction& I) { return (pair_ == I.pair_); }
+  ONIKA_HOST_DEVICE_FUNC void update(const Interaction& I) { this->fm_ = I.fm_; }
 
   /** @brief Checks if two interactions are equal.
    * [param] I The interaction to compare with.
    * [return] True if the interactions are equal, false otherwise.
    */
   ONIKA_HOST_DEVICE_FUNC bool operator==(const Interaction& I) const { return (pair_ == I.pair_); }
-
-  /** @brief Checks if one interaction is less than another.
-   * [param] I The interaction to compare with.
-   * [return] True if the current interaction is less than the other, false otherwise.
-   */
-  ONIKA_HOST_DEVICE_FUNC bool operator<(Interaction& I) { return (pair_ < I.pair_); }
 
   /** @brief Checks if one interaction is less than another.
    * [param] I The interaction to compare with.

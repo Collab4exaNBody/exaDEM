@@ -57,8 +57,7 @@ std::stringstream create_buffer(GridT& grid, Classifier& ic) {
           stream << cells[i.cell_][field::rx][i.p_] << ",";
           stream << cells[i.cell_][field::ry][i.p_] << ",";
           stream << cells[i.cell_][field::rz][i.p_] << ",";
-          if (type >= 4 && type < 13)  // drivers
-          {
+          if (type >= InteractionTypeId::FirstIdDriver && type <= InteractionTypeId::LastIdDriver) {
             stream << 0 << ",";
             stream << 0 << ",";
             stream << 0;

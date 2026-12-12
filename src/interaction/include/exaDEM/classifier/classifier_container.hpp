@@ -266,7 +266,7 @@ struct ClassifierContainer<InteractionType::ParticleParticle> {
     ONIKA_HOST_DEVICE_FUNC inline auto operator()(const uint64_t idx) const {
       InteractionPair ip = pair(idx);
       Interaction res{ip};
-      LoadAtIndexSpanFunctor load_func{idx};
+      LoadAtIndexFunctor load_func{idx};
       zip_apply_on_flat_tuple(load_func, res.fm_, fm_);
       return res;
     }
@@ -296,7 +296,7 @@ struct ClassifierContainer<InteractionType::ParticleParticle> {
 
     ONIKA_HOST_DEVICE_FUNC
     inline void update(const uint64_t idx, const exaDEM::Interaction& item) {
-      StoreAtIndexSpanFunctor store_func{idx};
+      StoreAtIndexFunctor store_func{idx};
       zip_apply_on_flat_tuple(store_func, this->fm_, item.fm_);
     }
 
@@ -484,7 +484,7 @@ struct ClassifierContainer<InteractionType::ParticleDriver> {
     ONIKA_HOST_DEVICE_FUNC inline auto operator()(const uint64_t idx) const {
       InteractionPair ip = pair(idx);
       Interaction res{ip};
-      LoadAtIndexSpanFunctor load_func{idx};
+      LoadAtIndexFunctor load_func{idx};
       zip_apply_on_flat_tuple(load_func, res.fm_, fm_);
       return res;
     }
@@ -514,7 +514,7 @@ struct ClassifierContainer<InteractionType::ParticleDriver> {
 
     ONIKA_HOST_DEVICE_FUNC
     inline void update(const uint64_t idx, const exaDEM::Interaction& item) {
-      StoreAtIndexSpanFunctor store_func{idx};
+      StoreAtIndexFunctor store_func{idx};
       zip_apply_on_flat_tuple(store_func, this->fm_, item.fm_);
     }
 
@@ -700,7 +700,7 @@ struct ClassifierContainer<InteractionType::InnerBond> {
     ONIKA_HOST_DEVICE_FUNC inline auto operator()(const uint64_t idx) const {
       InteractionPair ip = pair(idx);
       InnerBondInteraction res{ip};
-      LoadAtIndexSpanFunctor load_func{idx};
+      LoadAtIndexFunctor load_func{idx};
       zip_apply_on_flat_tuple(load_func, res.fm_, fm_);
       return res;
     }
@@ -730,7 +730,7 @@ struct ClassifierContainer<InteractionType::InnerBond> {
 
     ONIKA_HOST_DEVICE_FUNC
     inline void update(const uint64_t idx, const exaDEM::InnerBondInteraction& item) {
-      StoreAtIndexSpanFunctor store_func{idx};
+      StoreAtIndexFunctor store_func{idx};
       zip_apply_on_flat_tuple(store_func, this->fm_, item.fm_);
     }
 

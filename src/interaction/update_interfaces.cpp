@@ -56,47 +56,8 @@ class UpdateInterfaces : public OperatorNode {
         ic->get_data<InteractionType::InnerBond>(InteractionTypeId::InnerBondId);
     build_manager.data_.clear();
     manager.partner_ghost_data_.clear();
-    size_t n_interactions = interactions.size();
 
-    size_t loc = 0;
-    while (loc < n_interactions) {
-      // Here, we do not build interfaces that are managed by another MPI process (partner).
-      // They are stored apart (used by add_broken_interface_ghost_contacts).
-      if (interactions[attr::ghost][loc] == InteractionPair::PartnerGhost) {
-        size_t n = 1;
-        while (loc + n < n_interactions && interactions[attr::ghost][loc + n] == InteractionPair::PartnerGhost &&
-               interactions[attr::id_i][loc + n] == interactions[attr::id_i][loc] &&
-               interactions[attr::id_j][loc + n] == interactions[attr::id_j][loc]) {
-          n++;
-        }
-        manager.partner_ghost_data_.push_back({loc, n});
-        loc += n;
-        continue;
-      }
-
-      // Information about the particles managed by the first interaction is retrieved.
-      // The interactions that compose an interface are stored contiguously.
-      uint64_t idloci = interactions[attr::id_i][loc];
-      uint64_t idlocj = interactions[attr::id_j][loc];
-      size_t n = 1;
-      uint64_t idni = interactions[attr::id_i][loc + n];
-      uint64_t idnj = interactions[attr::id_j][loc + n];
-      n++;
-
-      // We locate the range of all interactions that make up the interface.
-      while (loc + n < n_interactions && idloci == idni && idlocj == idnj) {
-        idni = interactions[attr::id_i][loc + n];
-        idnj = interactions[attr::id_j][loc + n];
-        n++;
-      }
-      if (loc + n != n_interactions) {
-        n--;  // exclude the last element that failed the test
-      }
-      Interface interface = {loc, n};
-      build_manager.data_.push_back(interface);
-      loc += n;
-    }
-    assert(loc == n_interactions);
+    build_interfaces(interactions, build_manager.data_, manager.partner_ghost_data_);
 
     int n_interfaces = build_manager.data_.size();
     int total_interfaces = 0;
@@ -105,8 +66,7 @@ class UpdateInterfaces : public OperatorNode {
 
     manager.resize(build_manager.data_.size());
     std::memcpy(manager.data_.data(), build_manager.data_.data(), build_manager.data_.size() * sizeof(Interface));
-    assert(check_interface_consistency(build_manager,
-                                       ic->get_data<InteractionType::InnerBond>(InteractionTypeId::InnerBondId)));
+    assert(check_interface_consistency(build_manager, interactions));
   }
 };
 

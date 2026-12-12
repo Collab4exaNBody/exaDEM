@@ -55,7 +55,7 @@ struct ClassifierViewStorage {
       auto& c = classifier.get_data<InteractionType::ParticleDriver>(i);
       particledriver_[i - InteractionTypeId::FirstIdDriver] = c.view();
     }
-    innerbond_.resize(InteractionTypeId::NTypesStickecParticles);
+    innerbond_.resize(InteractionTypeId::NTypesInnerBond);
     for (size_t i = InteractionTypeId::FirstIdInnerBond; i <= InteractionTypeId::LastIdInnerBond; i++) {
       auto& c = classifier.get_data<InteractionType::InnerBond>(i);
       innerbond_[i - InteractionTypeId::FirstIdInnerBond] = c.view();
