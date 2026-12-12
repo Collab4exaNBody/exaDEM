@@ -1,0 +1,89 @@
+name: CMake HIP
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  # Customize the CMake build type here (Release, Debug, RelWithDebInfo, etc.)
+  BUILD_TYPE: Release
+  HIP_ARCH: gfx90a
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Build inside the ROCm dev image so the HIP/clang toolchain is available.
+    # Compiling for gfx90a does not require an AMD GPU on the runner.
+    container:
+      image: rocm/dev-ubuntu-22.04:latest
+
+    steps:
+    - name: Install git in container
+      run: |
+        apt-get update
+        apt-get install -y git
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+
+    - name: Install build dependencies (yaml-cpp, lcov, MPI)
+      run: |
+        apt-get update
+        apt-get install -y libyaml-cpp-dev lcov mpich zlib1g-dev python3 python3-dev
+
+    # Ubuntu 22.04's apt CMake (3.22) is older than onika's cmake_minimum_required (3.26).
+    - name: Install recent CMake (Kitware apt repo)
+      run: |
+        apt-get install -y wget gpg
+        wget -O - https://apt.kitware.com/keys/kitware-archive-latest.asc \
+          | gpg --dearmor - | tee /usr/share/keyrings/kitware-archive-keyring.gpg >/dev/null
+        echo "deb [signed-by=/usr/share/keyrings/kitware-archive-keyring.gpg] https://apt.kitware.com/ubuntu/ jammy main" \
+          | tee /etc/apt/sources.list.d/kitware.list
+        apt-get update
+        apt-get install -y cmake
+        cmake --version
+
+    - name: Get Onika
+      run: git clone --depth 1 https://github.com/Collab4exaNBody/onika.git
+
+    - name: Configure Onika (HIP enabled, target ${{env.HIP_ARCH}})
+      run: |
+        cmake -B ${{github.workspace}}/onika/build-hip \
+              -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
+              -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/onika/install-hip \
+              -DONIKA_BUILD_CUDA=ON \
+              -DONIKA_ENABLE_HIP=ON \
+              -DCMAKE_HIP_ARCHITECTURES=${{env.HIP_ARCH}} \
+              -DONIKA_HAS_GPU_ATOMIC_MIN_MAX_DOUBLE=ON
+      working-directory: ${{github.workspace}}/onika
+
+    - name: Build Onika
+      run: cmake --build ${{github.workspace}}/onika/build-hip --target install --config ${{env.BUILD_TYPE}} -j 4
+
+    - name: Get ExaNBody
+      run: git clone --depth 1 https://github.com/Collab4exaNBody/exaNBody.git
+
+    - name: Configure ExaNBody
+      run: |
+        cmake -B ${{github.workspace}}/exaNBody/build-hip \
+              -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
+              -Donika_DIR=${{github.workspace}}/onika/install-hip \
+              -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/exaNBody/install-hip
+      working-directory: ${{github.workspace}}/exaNBody
+
+    - name: Build ExaNBody
+      run: cmake --build ${{github.workspace}}/exaNBody/build-hip --target install --config ${{env.BUILD_TYPE}} -j 4
+
+    # The experimental plugin is not built with HIP for now.
+    - name: Configure CMake
+      run: |
+        cmake -B ${{github.workspace}}/build-hip \
+              -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
+              -DexaNBody_DIR=${{github.workspace}}/exaNBody/install-hip \
+              -DEXADEM_BUILD_EXPERIMENTAL=OFF
+
+    - name: Build
+      run: cmake --build ${{github.workspace}}/build-hip --config ${{env.BUILD_TYPE}} -j 4
