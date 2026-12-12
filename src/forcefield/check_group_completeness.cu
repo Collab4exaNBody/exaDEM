@@ -33,6 +33,7 @@ under the License.
 // exaDEM
 #include <exaDEM/forcefield/contact_parameters.hpp>
 #include <exaDEM/forcefield/hertz_parameters.hpp>
+#include <exaDEM/forcefield/inner_bond_parameters.hpp>
 #include <exaDEM/forcefield/multimat_parameters.hpp>
 #include <exaDEM/traversal.hpp>
 
@@ -74,14 +75,16 @@ class CheckGroupCompleteness : public OperatorNode {
            DocString{"List of contact parameters for simulations with multiple materials"});
   ADD_SLOT(MultiMatParamsT<HertzParams>, multimat_hertz_cp, INPUT, OPTIONAL,
            DocString{"List of Hertz contact parameters for simulations with multiple materials"});
+  ADD_SLOT(MultiMatParamsT<InnerBondParams>, multimat_ibp, INPUT, OPTIONAL,
+           DocString{"List of inner bond parameters (fragmentation)"});
   ADD_SLOT(Traversal, traversal_real, INPUT, REQUIRED, DocString{"list of non empty cells within the current grid"});
 
   // -----------------------------------------------
   // ----------- Operator documentation ------------
   inline std::string documentation() const final {
     return R"EOF(
-        Checks that the number of groups set up in multimat_cp (via multimat_contact_params and/or
-        drivers_contact_params) is large enough to cover the maximum group index actually present
+        Checks that the number of groups set up in multimat_cp, multimat_hertz_cp and multimat_ibp
+        (multimat_contact_params, multimat_contact_params_hertz, inner_bond_params) is large enough to cover the maximum group index actually present
         in the 'group' particle field. Stops the simulation if it is not the case.
 
         YAML example [no option]:
@@ -95,7 +98,7 @@ class CheckGroupCompleteness : public OperatorNode {
  public:
   inline void execute() final {
     set_gpu_enabled(false);  // Warning
-    if (!multimat_cp.has_value() && !multimat_hertz_cp.has_value()) {
+    if (!multimat_cp.has_value() && !multimat_hertz_cp.has_value() && !multimat_ibp.has_value()) {
       return;
     }
 
@@ -112,13 +115,17 @@ class CheckGroupCompleteness : public OperatorNode {
     MPI_Allreduce(&local, &max_group, 1, MPI_UNSIGNED, MPI_MAX, *mpi);
     const uint32_t n_groups_field = max_group + 1;
 
-    const int n_groups_cp = multimat_cp.has_value() ? multimat_cp->size_groups() : multimat_hertz_cp->size_groups();
-    if (n_groups_field > static_cast<uint32_t>(n_groups_cp)) {
-      color_log::error(operator_name(),
-                       "The 'group' particle field contains group index " + std::to_string(n_groups_field - 1) +
-                           ", but the contact parameters were only set up for " + std::to_string(n_groups_cp) +
-                           " group(s). Increase n_groups in multimat_contact_params / drivers_contact_params.");
-    }
+    auto check = [&](int n_groups_cp, const std::string& params_operator) {
+      if (n_groups_field > static_cast<uint32_t>(n_groups_cp)) {
+        color_log::error(operator_name(),
+                         "The 'group' particle field contains group index " + std::to_string(n_groups_field - 1) +
+                             ", but the parameters were only set up for " + std::to_string(n_groups_cp) +
+                             " group(s). Increase n_groups in " + params_operator + ".");
+      }
+    };
+    if (multimat_cp.has_value()) check(multimat_cp->size_groups(), "multimat_contact_params");
+    if (multimat_hertz_cp.has_value()) check(multimat_hertz_cp->size_groups(), "multimat_contact_params_hertz");
+    if (multimat_ibp.has_value()) check(multimat_ibp->size_groups(), "inner_bond_params");
   }
 };
 
