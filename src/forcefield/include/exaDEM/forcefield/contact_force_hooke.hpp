@@ -45,7 +45,7 @@ ONIKA_HOST_DEVICE_FUNC inline void hooke_contact_force_core(const double dn,
                                                             const Vec3d& pos_i,   // positions i
                                                             const Vec3d& vel_i,   // velocities i
                                                             Vec3d& f_i,           // forces i
-                                                            Vec3d& mom_i,         // moments i
+                                                            [[maybe_unused]] Vec3d& mom_i,  // moments i
                                                             const Vec3d& vrot_i,  // angular velocities i
                                                             const Vec3d& pos_j,   // positions j
                                                             const Vec3d& vel_j,   // velocities j
@@ -98,7 +98,9 @@ ONIKA_HOST_DEVICE_FUNC inline void hooke_contact_force_core(const double dn,
     apply_dmt_force(hkp, reff, dn, n, f_i);
   }
 
+#ifdef EXADEM_ROLLING_MOMENT
   // === update moments
   update_rolling_moment(hkp.kr_, dt, contact_position, pos_i, vrot_i, vrot_j, fn, mom_i);
+#endif
 }
 }  // namespace exaDEM

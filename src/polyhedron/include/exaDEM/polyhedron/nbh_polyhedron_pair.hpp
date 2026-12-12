@@ -30,6 +30,15 @@ under the License.
 
 namespace exaDEM {
 
+/** @brief Axis-aligned box of the segment [v0, v1], enlarged by r. */
+ONIKA_HOST_DEVICE_FUNC inline OBB segment_box(const Vec3d& v0, const Vec3d& v1, double r) {
+  OBB res;
+  res.center = 0.5 * (v0 + v1);
+  res.extent = {0.5 * fabs(v1.x - v0.x), 0.5 * fabs(v1.y - v0.y), 0.5 * fabs(v1.z - v0.z)};
+  res.enlarge(r);
+  return res;
+}
+
 /**
  * @brief Per-particle data needed to detect the interactions between two polyhedra.
  */
@@ -129,6 +138,10 @@ inline bool add_polyhedron_pair_interactions(PolyhedronPairSide& a, PolyhedronPa
 
   item.pair_.type_ = InteractionTypeId::EdgeEdge;
   for (int i = 0; i < ne; i++) {
+    auto [e0, e1] = shp->get_edge(i);
+    if (!obb_j.intersect(segment_box(vertices_a[e0], vertices_a[e1], shp->minkowski(hi)))) {
+      continue;
+    }
     for (int j = 0; j < ne_nbh; j++) {
       if (filter_edge_edge(PARAMETERS_SWAP_FALSE)) {
         add_contact(item, i, j);

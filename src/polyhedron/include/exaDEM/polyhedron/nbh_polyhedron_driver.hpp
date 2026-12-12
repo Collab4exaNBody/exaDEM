@@ -88,7 +88,7 @@ ONIKA_HOST_DEVICE_FUNC inline void add_driver_interaction(
   // Get OBBs from rshape mesh
   auto& rshape_shp = driver.shp_;
   OBB* __restrict__ rshape_obb_vertices = onika::cuda::vector_data(rshape_shp.obb_vertices_);
-  [[maybe_unused]] OBB* __restrict__ rshape_obb_edges = vector_data(rshape_shp.obb_edges_);
+  OBB* __restrict__ rshape_obb_edges = vector_data(rshape_shp.obb_edges_);
   [[maybe_unused]] OBB* __restrict__ rshape_obb_faces = vector_data(rshape_shp.obb_faces_);
 
   // particle i (id, cell id, particle position, sub vertex)
@@ -149,12 +149,15 @@ ONIKA_HOST_DEVICE_FUNC inline void add_driver_interaction(
       }
     }
 
-    for (size_t i = 0; i < ne; i++) {
-      // convention: 10 for edge-edge interaction between particle and rshape driver.
-      item.pair_.type_ = InteractionTypeId::EdgeRshapeDriverEdge;
-      pi.sub_ = i;
-      for (size_t j = 0; j < grid_rshape_driver_accessor.rshape_ne_; j++) {
-        const size_t idx = grid_rshape_driver_accessor.grid_id_edges_[j];
+    // convention: 10 for edge-edge interaction between particle and rshape driver.
+    // loop j outside: the OBB test of a driver edge is shared by all the edges of the particle
+    item.pair_.type_ = InteractionTypeId::EdgeRshapeDriverEdge;
+    for (size_t j = 0; j < grid_rshape_driver_accessor.rshape_ne_; j++) {
+      const size_t idx = grid_rshape_driver_accessor.grid_id_edges_[j];
+      if (!rshape_obb_edges[idx].intersect(obb_i)) {
+        continue;
+      }
+      for (size_t i = 0; i < ne; i++) {
         if (filter_edge_edge(rVerlet, __particle__, __driver__)) {
           add_contact(item, i, idx);
         }
