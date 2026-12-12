@@ -61,43 +61,29 @@ jobs:
         fi
         ls /opt/rocm/include/hipcub/hipcub.hpp
 
-    - name: Get Onika
-      run: git clone --depth 1 https://github.com/Collab4exaNBody/onika.git
+    - name: Toolchain identifier
+      id: toolchain
+      run: echo "id=rocm-$(cat /opt/rocm/.info/version) $(dpkg-query -W -f='${Package}-${Version} ' mpich libyaml-cpp-dev)" >> "$GITHUB_OUTPUT"
 
-    - name: Configure Onika (HIP enabled, target ${{env.HIP_ARCH}})
-      run: |
-        cmake -B ${{github.workspace}}/onika/build-hip \
-              -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
-              -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/onika/install-hip \
-              -DONIKA_BUILD_CUDA=ON \
-              -DONIKA_ENABLE_HIP=ON \
-              -DCMAKE_HIP_ARCHITECTURES=${{env.HIP_ARCH}} \
-              -DONIKA_HAS_GPU_ATOMIC_MIN_MAX_DOUBLE=ON
-      working-directory: ${{github.workspace}}/onika
-
-    - name: Build Onika
-      run: cmake --build ${{github.workspace}}/onika/build-hip --target install --config ${{env.BUILD_TYPE}} -j 4
-
-    - name: Get ExaNBody
-      run: git clone --depth 1 https://github.com/Collab4exaNBody/exaNBody.git
-
-    - name: Configure ExaNBody
-      run: |
-        cmake -B ${{github.workspace}}/exaNBody/build-hip \
-              -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
-              -Donika_DIR=${{github.workspace}}/onika/install-hip \
-              -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/exaNBody/install-hip
-      working-directory: ${{github.workspace}}/exaNBody
-
-    - name: Build ExaNBody
-      run: cmake --build ${{github.workspace}}/exaNBody/build-hip --target install --config ${{env.BUILD_TYPE}} -j 4
+    - name: Build onika and exaNBody (cached)
+      id: deps
+      uses: ./.github/actions/build-deps
+      with:
+        variant: hip-${{env.HIP_ARCH}}
+        toolchain: ${{ steps.toolchain.outputs.id }}
+        build-type: ${{env.BUILD_TYPE}}
+        onika-cmake-args: >-
+          -DONIKA_BUILD_CUDA=ON
+          -DONIKA_ENABLE_HIP=ON
+          -DCMAKE_HIP_ARCHITECTURES=${{env.HIP_ARCH}}
+          -DONIKA_HAS_GPU_ATOMIC_MIN_MAX_DOUBLE=ON
 
     # The experimental plugin is not built with HIP for now.
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build-hip \
               -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
-              -DexaNBody_DIR=${{github.workspace}}/exaNBody/install-hip \
+              -DexaNBody_DIR=${{steps.deps.outputs.exanb-dir}} \
               -DEXADEM_BUILD_EXPERIMENTAL=OFF
 
     - name: Build
