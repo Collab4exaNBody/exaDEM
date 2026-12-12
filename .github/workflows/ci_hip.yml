@@ -29,10 +29,10 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Install build dependencies (yaml-cpp, lcov, MPI, hipcub)
+    - name: Install build dependencies (yaml-cpp, lcov, MPI)
       run: |
         apt-get update
-        apt-get install -y libyaml-cpp-dev lcov mpich zlib1g-dev python3 python3-dev hipcub-dev rocprim-dev
+        apt-get install -y libyaml-cpp-dev lcov mpich zlib1g-dev python3 python3-dev
 
     # Ubuntu 22.04's apt CMake (3.22) is older than onika's cmake_minimum_required (3.26).
     - name: Install recent CMake (Kitware apt repo)
@@ -45,6 +45,21 @@ jobs:
         apt-get update
         apt-get install -y cmake
         cmake --version
+
+    # hipcub/rocprim are not in the image: take them from the AMD repo of the same ROCm version.
+    - name: Install hipcub
+      run: |
+        if [ ! -f /opt/rocm/include/hipcub/hipcub.hpp ]; then
+          ver=$(cut -d- -f1 /opt/rocm/.info/version)
+          ver=${ver%.0}
+          mkdir -p /etc/apt/keyrings
+          wget -qO - https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor > /etc/apt/keyrings/rocm.gpg
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/rocm.gpg] https://repo.radeon.com/rocm/apt/$ver jammy main" \
+            > /etc/apt/sources.list.d/rocm-libs.list
+          apt-get update
+          apt-get install -y hipcub-dev rocprim-dev
+        fi
+        ls /opt/rocm/include/hipcub/hipcub.hpp
 
     - name: Get Onika
       run: git clone --depth 1 https://github.com/Collab4exaNBody/onika.git
