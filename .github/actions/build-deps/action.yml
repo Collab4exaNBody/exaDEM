@@ -38,7 +38,8 @@ runs:
       id: paths
       shell: bash
       run: |
-        deps=${{ github.workspace }}/deps
+        # $GITHUB_WORKSPACE: path inside the container (github.workspace is the host path)
+        deps=$GITHUB_WORKSPACE/deps
         echo "deps=$deps" >> "$GITHUB_OUTPUT"
         echo "onika=$deps/onika-install" >> "$GITHUB_OUTPUT"
         echo "exanb=$deps/exaNBody-install" >> "$GITHUB_OUTPUT"
