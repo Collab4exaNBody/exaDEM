@@ -1,0 +1,13 @@
+
+move_particles_interaction: move_particles_interaction_gpu
+
+migrate_cell_particles_interaction: migrate_cell_particles_interaction_gpu
+
+rebuild_amr: rebuild_amr_gpu
+
+rebuild_amr_gpu:
+  sub_grid_density: 6.5
+  enforced_ordering: 1
+backup_r: backup_r_gpu
+
+grid_post_processing: nop
