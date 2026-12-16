@@ -781,7 +781,7 @@ struct shape {
       return;
     }
     out << "# vtk DataFile Version 3.0" << std::endl;
-    out << "Spheres" << std::endl;
+    out << name_ << std::endl;
     out << "ASCII" << std::endl;
     out << "DATASET POLYDATA" << std::endl;
     out << "POINTS " << this->get_number_of_vertices() << " float" << std::endl;
@@ -791,8 +791,10 @@ struct shape {
     }
     out << std::endl;
 
-    if (with_edges) {
-      const int ne = this->get_number_of_edges();
+    // shapes without faces (e.g. segments) are drawn by their edges
+    const int nf = this->get_number_of_faces();
+    const int ne = this->get_number_of_edges();
+    if ((with_edges || nf == 0) && ne > 0) {
       out << "LINES " << ne << " " << 3 * ne << std::endl;
       for (int i = 0; i < ne; i++) {
         auto [a, b] = get_edge(i);
@@ -801,9 +803,12 @@ struct shape {
       out << std::endl;
     }
 
+    if (nf == 0) {
+      return;  // VTK readers reject "POLYGONS 0 0"
+    }
     // faces_ = [n_faces, n0, ids0..., n1, ids1...]: the polygon table is faces_ without its first element
-    out << "POLYGONS " << this->get_number_of_faces() << " " << faces_.size() - 1 << std::endl;
-    for (int i = 0; i < this->get_number_of_faces(); i++) {
+    out << "POLYGONS " << nf << " " << faces_.size() - 1 << std::endl;
+    for (int i = 0; i < nf; i++) {
       auto [data, size] = get_face(i);
       out << size;
       for (int it = 0; it < size; it++) {
