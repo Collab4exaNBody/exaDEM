@@ -167,7 +167,7 @@ void write_surfaces_paraview(exanb::Domain& domain, std::vector<info_surface>& s
   std::stringstream stream;
 
   stream << "# vtk DataFile Version 3.0" << std::endl;
-  stream << "Spheres" << std::endl;
+  stream << "Surfaces" << std::endl;
   stream << "ASCII" << std::endl;
   stream << "DATASET POLYDATA" << std::endl;
 
@@ -358,7 +358,7 @@ void write_cylinder_paraview(exanb::Domain& domain, std::vector<info_cylinder>& 
 
         if (!std::isnan(points[id0].x) && !std::isnan(points[id1].x) && !std::isnan(points[id2].x) &&
             !std::isnan(points[id3].x)) {
-          quads.push_back({id0, id1, id2, id3});
+          quads.push_back({npoint + id0, npoint + id1, npoint + id2, npoint + id3});
         }
       }
     }
@@ -386,10 +386,14 @@ void write_cylinder_paraview(exanb::Domain& domain, std::vector<info_cylinder>& 
     }
   }
 
+  // fully clipped: empty dataset (VTK readers reject "POLYGONS 0 0")
+  if (npoly == 0) {
+    file << "POINTS 0 float\n";
+    return;
+  }
   file << "POINTS " << npoint << " float\n";
-  file << spoint.rdbuf() << std::endl;
-  file << "POLYGONS " << npoly << " " << total_size << "\n";
-  file << spoly.rdbuf() << std::endl;
+  file << spoint.str() << "POLYGONS " << npoly << " " << total_size << "\n";
+  file << spoly.str() << std::endl;
 
   file.close();
 }

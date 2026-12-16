@@ -1,7 +1,7 @@
 name: Build onika and exaNBody (cached)
 description: >
-  Installs onika and exaNBody from the head of their main branch. Each install is cached and
-  rebuilt only when its commit, the toolchain or the configure options change.
+  Installs onika and exaNBody at the given refs (release tags by default). Each install is cached
+  and rebuilt only when its commit, the toolchain or the configure options change.
 
 inputs:
   variant:
@@ -10,6 +10,12 @@ inputs:
   toolchain:
     description: Toolchain identifier added to the cache keys (compiler and MPI versions)
     required: true
+  onika-ref:
+    description: onika tag or branch
+    default: v1.2.0
+  exanb-ref:
+    description: exaNBody tag or branch
+    default: v2.2.0
   build-type:
     description: CMake build type
     default: Release
@@ -43,8 +49,8 @@ runs:
         echo "deps=$deps" >> "$GITHUB_OUTPUT"
         echo "onika=$deps/onika-install" >> "$GITHUB_OUTPUT"
         echo "exanb=$deps/exaNBody-install" >> "$GITHUB_OUTPUT"
-        echo "onika_sha=$(git ls-remote https://github.com/Collab4exaNBody/onika.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
-        echo "exanb_sha=$(git ls-remote https://github.com/Collab4exaNBody/exaNBody.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+        echo "onika_sha=$(git ls-remote https://github.com/Collab4exaNBody/onika.git '${{ inputs.onika-ref }}' | head -1 | cut -f1)" >> "$GITHUB_OUTPUT"
+        echo "exanb_sha=$(git ls-remote https://github.com/Collab4exaNBody/exaNBody.git '${{ inputs.exanb-ref }}' | head -1 | cut -f1)" >> "$GITHUB_OUTPUT"
         echo "toolchain=$(echo '${{ inputs.toolchain }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
         echo "onika_args=$(echo '${{ inputs.build-type }} ${{ inputs.onika-cmake-args }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
         echo "exanb_args=$(echo '${{ inputs.build-type }} ${{ inputs.exanb-cmake-args }}' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
@@ -62,7 +68,7 @@ runs:
       run: |
         src=${{ steps.paths.outputs.deps }}/onika
         git init -q "$src"
-        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/onika.git ${{ steps.paths.outputs.onika_sha }}
+        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/onika.git '${{ inputs.onika-ref }}'
         git -C "$src" checkout -q FETCH_HEAD
         cmake -S "$src" -B "$src/build" \
               -DCMAKE_BUILD_TYPE=${{ inputs.build-type }} \
@@ -91,7 +97,7 @@ runs:
       run: |
         src=${{ steps.paths.outputs.deps }}/exaNBody
         git init -q "$src"
-        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/exaNBody.git ${{ steps.paths.outputs.exanb_sha }}
+        git -C "$src" fetch -q --depth 1 https://github.com/Collab4exaNBody/exaNBody.git '${{ inputs.exanb-ref }}'
         git -C "$src" checkout -q FETCH_HEAD
         cmake -S "$src" -B "$src/build" \
               -DCMAKE_BUILD_TYPE=${{ inputs.build-type }} \
