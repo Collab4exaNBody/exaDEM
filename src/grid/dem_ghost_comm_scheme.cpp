@@ -16,13 +16,16 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 */
-
+#include <mpi.h>
+// onika
 #include <onika/scg/operator.h>
 #include <onika/scg/operator_slot.h>
 #include <onika/scg/operator_factory.h>
 #include <onika/log.h>
 #include <onika/math/basic_types_stream.h>
+#include <onika/mpi/data_types.h>
 
+// exaNBody
 #include <exanb/core/grid.h>
 #include <exanb/core/domain.h>
 #include <exanb/core/make_grid_variant_operator.h>
@@ -32,12 +35,6 @@ under the License.
 #include <exanb/mpi/ghosts_comm_scheme.h>
 #include <exanb/mpi/update_ghosts_comm_manager.h>
 
-#include <mpi.h>
-#include <onika/mpi/data_types.h>
-
-// Copy of exaNBody's ghost_comm_scheme (src/mpi/update_ghosts_comm_scheme.cpp, branch
-// exanbody-ghosts_comm_scheme_allocation): the send lists are counted before being allocated.
-// Registered as dem_ghost_comm_scheme so that exaDEM does not depend on the exaNBody version.
 namespace exaDEM {
 using namespace exanb;
 
@@ -77,9 +74,6 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
   ADD_SLOT(bool, enable_cell_values, INPUT, false,
            DocString{"if true, empty cells are included, so that per cell values can be communicated even if cell has "
                      "no particles"});
-
-  // declared IN/OUT so that it is connected to the one created during init.
-  // if no particle movement is triggered, the originally computed comunication scheme is used
   ADD_SLOT(GhostCommunicationScheme, ghost_comm_scheme, INPUT_OUTPUT);
 
   inline void execute() override final {
@@ -87,8 +81,6 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
 
     MPI_Comm comm = *mpi;
 
-    // start with prerequisites
-    // assert( check_domain(*domain) );
     assert(grid->cell_size() == domain->cell_size());
 
     GridT& grid = *(this->grid);
@@ -125,9 +117,6 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
     ldbg << "UpdateGhostsCommScheme: domain grid=" << domain_grid_dims << " grid.block()=" << grid.block()
          << " my_block=" << my_block << " ghost_layers=" << ghost_layers << std::endl;
 
-    // for periodic conditions we shift simulation box once to the right or to the left
-    // FIXME: this could be more than 1 and less than -1, in case the nieghborhood distance is greater than the domain
-    // itself
     assert(!(domain.periodic_boundary_x() &&
              (domain.mirror_x_min() ||
               domain.mirror_x_max())));  // a direction cannot use periodicity and mirroring at the same time
