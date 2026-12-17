@@ -113,8 +113,6 @@ class MigrateCellParticlesInteraction : public OperatorNode {
            DocString{"Performance tuning parameter. Number of extraneous receive buffers allocated allowing for "
                      "asynchronous (OpenMP task) particle unpacking. A negative value n is interpereted as "
                      "-n*NbMpiProcs"});
-
-  // optional : set to true to force complete destruction and creation of the grid even when lb_block hasn't changed
   ADD_SLOT(bool, force_lb_change, INPUT, false,
            DocString{"Force particle packing/unpacking to and from send buffers even if a load balancing has not been "
                      "triggered"});
