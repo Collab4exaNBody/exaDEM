@@ -18,7 +18,14 @@ under the License.
 */
 
 #ifdef ONIKA_CUDA_VERSION
-#define DEBUG_NBH_GPU 1
+
+// onika
+#include <onika/parallel/block_parallel_for.h>
+#include <onika/scg/operator.h>
+#include <onika/scg/operator_factory.h>
+#include <onika/scg/operator_slot.h>
+
+// exaNBody
 
 #include <exanb/core/domain.h>
 #include <exanb/core/grid.h>
@@ -26,12 +33,8 @@ under the License.
 #include <exanb/core/parallel_grid_algorithm.h>
 #include <exanb/particle_neighbors/chunk_neighbors.h>
 #include <exanb/particle_neighbors/chunk_neighbors_apply.h>
-#include <onika/parallel/block_parallel_for.h>
-#include <onika/scg/operator.h>
-#include <onika/scg/operator_factory.h>
-#include <onika/scg/operator_slot.h>
 
-#include <cassert>
+// exaDEM
 #include <exaDEM/experimental/polyhedron/nbh_gpu/interaction_list_layout.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_cell_data.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_gpu_driver.hpp>
@@ -445,11 +448,21 @@ class UpdateClassifierPolyhedronGPUPCCP : public OperatorNode {
     }
 
     if (total_pp > 0) {
-      CountInteractionsPPKernel<kParticlePairBlockX, kParticlePairBlockY><<<total_pp, pp_block, 0, particle_stream>>>(
-          grid_cells, vertex_field_data, shapes_data.data(), *rcut_inc, particle_pair_storage.cell_i_.data(),
-          particle_pair_storage.cell_j_.data(), particle_pair_storage.p_i_.data(), particle_pair_storage.p_j_.data(),
-          interaction_counts_per_pair.data(), total_pp);
-      ONIKA_CU_STREAM_SYNCHRONIZE(particle_stream);
+      CountInteractionsPPFunc<decltype(grid_cells)> count_pp = {grid_cells,
+                                                                vertex_field_data,
+                                                                shapes_data.data(),
+                                                                *rcut_inc,
+                                                                particle_pair_storage.cell_i_.data(),
+                                                                particle_pair_storage.cell_j_.data(),
+                                                                particle_pair_storage.p_i_.data(),
+                                                                particle_pair_storage.p_j_.data(),
+                                                                interaction_counts_per_pair.data()};
+      parallel_queue << set_lane(kLaneParticleParticle)
+                     << block_parallel_for(total_pp, count_pp,
+                                           parallel_execution_context("nbh_gpu::count_interactions_pp"),
+                                           pair_block_options())
+                     << flush;
+      parallel_queue.wait(kLaneParticleParticle);
 
       // GPU prefix sum per interaction type
       auto& interaction_type_counts = scratch->type_counts_;
@@ -542,15 +555,26 @@ class UpdateClassifierPolyhedronGPUPCCP : public OperatorNode {
 
     ONIKA_CU_PROF_RANGE_PUSH("nbh_gpu::fill_classifier_pp");
     if (total_pp > 0) {
-      FillInteractionsPPKernel<kParticlePairBlockX, kParticlePairBlockY><<<total_pp, pp_block, 0, particle_stream>>>(
-          grid_cells, vertex_field_data, shapes_data.data(), *rcut_inc, particle_pair_storage.cell_i_.data(),
-          particle_pair_storage.cell_j_.data(), particle_pair_storage.p_i_.data(), particle_pair_storage.p_j_.data(),
-          particle_pair_storage.ghost_.data(), interaction_prefix_per_pair.data(),
-          particle_particle_classifier_accessor, total_pp);
+      FillInteractionsPPFunc<decltype(grid_cells)> fill_pp = {grid_cells,
+                                                              vertex_field_data,
+                                                              shapes_data.data(),
+                                                              *rcut_inc,
+                                                              particle_pair_storage.cell_i_.data(),
+                                                              particle_pair_storage.cell_j_.data(),
+                                                              particle_pair_storage.p_i_.data(),
+                                                              particle_pair_storage.p_j_.data(),
+                                                              particle_pair_storage.ghost_.data(),
+                                                              interaction_prefix_per_pair.data(),
+                                                              particle_particle_classifier_accessor};
+      parallel_queue << set_lane(kLaneParticleParticle)
+                     << block_parallel_for(total_pp, fill_pp,
+                                           parallel_execution_context("nbh_gpu::fill_interactions_pp"),
+                                           pair_block_options())
+                     << flush;
 
       // reconstruct_cell_pair_offsets() allocates managed memory from the host
       if (!concurrent_managed_access) {
-        ONIKA_CU_STREAM_SYNCHRONIZE(particle_stream);
+        parallel_queue.wait(kLaneParticleParticle);
       }
       reconstruct_cell_pair_offsets(particle_pair_storage, interaction_counts_per_pair.data(), total_pp,
                                     neighbor_cell_pair_count, cell_pair_storage, scratch->cp_type_counts_,

@@ -17,13 +17,20 @@ specific language governing permissions and limitations
 under the License.
 */
 #pragma once
-#include <cub/cub.cuh>
+
+// exaNBody
+
+#include <exanb/core/grid_fields.h>
+
+// exaDEM
+
+#include <exaDEM/experimental/gpu_compat.hpp>
+#include <onika/parallel/block_parallel_for.h>
 #include <exaDEM/experimental/filter_pair_particle.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_storage.hpp>
 #include <exaDEM/polyhedron/vertices.hpp>
 #include <exaDEM/shape_detection.hpp>
 #include <exaDEM/shapes.hpp>
-#include <exanb/core/grid_fields.h>
 
 namespace exaDEM {
 
@@ -32,12 +39,12 @@ template <typename T>
 inline void exclusive_scan_device(const T* input, T* output, size_t count, onikaStream_t st = 0) {
   void* d_tmp = nullptr;
   size_t tmp_bytes = 0;
-  cudaGetLastError();  // clear errors left by previous kernel launches
+  gpu::get_last_error();  // clear errors left by previous kernel launches
   ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveSum(d_tmp, tmp_bytes, input, output, count, st));
-  ONIKA_CU_CHECK_ERRORS(cudaMalloc(&d_tmp, tmp_bytes));
+  ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MALLOC(&d_tmp, tmp_bytes));
   ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveSum(d_tmp, tmp_bytes, input, output, count, st));
   ONIKA_CU_STREAM_SYNCHRONIZE(st);
-  ONIKA_CU_CHECK_ERRORS(cudaFree(d_tmp));
+  ONIKA_CU_CHECK_ERRORS(ONIKA_CU_FREE(d_tmp));
 }
 
 /**
@@ -274,300 +281,316 @@ __global__ __launch_bounds__(64, 8) void FillParticlePairsKernel(
   }
 }
 
-// ============================================================
-// Stage 3: Count interactions per particle pair
-// 1 block = 1 particle pair (PCCP)
-// ============================================================
-template <int BLOCKX, int BLOCKY, typename CellsT>
-__global__ void CountInteractionsPPKernel(CellsT cells, VertexField* __restrict__ vertex_fields,
-                                          const shape* __restrict__ shps, double rcut_inc,
-                                          uint32_t* __restrict__ pp_cell_i, uint32_t* __restrict__ pp_cell_j,
-                                          uint16_t* __restrict__ pp_p_i, uint16_t* __restrict__ pp_p_j,
-                                          InteractionTypePerCellCounter* __restrict__ count_data, size_t num_pairs) {
-  using BlockReduce = cub::BlockReduce<int, BLOCKX, cub::BLOCK_REDUCE_RAKING, BLOCKY>;
-  __shared__ typename BlockReduce::TempStorage temp_storage;
+// Stages 3 and 4: one onika block per particle pair (PCCP). On the GPU the block is kPairBlockThreads threads,
+// seen as a kPairBlockX x kPairBlockY grid; on the host (block size 1) the pair is processed sequentially.
+constexpr int kPairBlockX = 8;
+constexpr int kPairBlockY = 8;
+constexpr int kPairBlockThreads = kPairBlockX * kPairBlockY;
 
-  size_t idx = blockIdx.x;
-  if (idx >= num_pairs) return;
+#if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
+#define EXADEM_PAIR_BLOCK_DEVICE 1
+#endif
 
-  uint32_t cell_a = pp_cell_i[idx];
-  uint32_t cell_b = pp_cell_j[idx];
-  uint16_t pa = pp_p_i[idx];
-  uint16_t pb = pp_p_j[idx];
+struct PairBlockLayout {
+  int tx, ty, bx, by;
+  ONIKA_HOST_DEVICE_FUNC inline PairBlockLayout() {
+    const int tid = ONIKA_CU_THREAD_IDX;
+#ifdef EXADEM_PAIR_BLOCK_DEVICE
+    bx = kPairBlockX;
+    by = kPairBlockY;
+#else
+    bx = 1;
+    by = 1;
+#endif
+    tx = tid % bx;
+    ty = tid / bx;
+  }
+};
 
-  auto body_a = load(cells[cell_a], pa);
-  auto body_b = load(cells[cell_b], pb);
-  const auto& shpa = shps[body_a.type_];
-  const auto& shpb = shps[body_b.type_];
-  ParticleVertexView vertices_a = {pa, vertex_fields[cell_a]};
-  ParticleVertexView vertices_b = {pb, vertex_fields[cell_b]};
+/// @brief Directional contact counts of one thread: VV, VE, VF (A->B), EE, VE, VF (B->A).
+struct PairContactCounts {
+  int c[6] = {0, 0, 0, 0, 0, 0};
+};
 
+template <typename BodyT>
+ONIKA_HOST_DEVICE_FUNC inline PairContactCounts count_pair_contacts(const PairBlockLayout& l, double rcut_inc,
+                                                                    const ParticleVertexView& va, const BodyT& a,
+                                                                    const shape& shpa, const ParticleVertexView& vb,
+                                                                    const BodyT& b, const shape& shpb) {
   const int nva = shpa.get_number_of_vertices();
   const int nea = shpa.get_number_of_edges();
   const int nfa = shpa.get_number_of_faces();
   const int nvb = shpb.get_number_of_vertices();
   const int neb = shpb.get_number_of_edges();
   const int nfb = shpb.get_number_of_faces();
-
-  int countVV = 0, countVE = 0, countVF = 0, countEE = 0;
-
-  // A→B: vertex tests
-  OBB obb_b = compute_obb(shpb.obb_, body_b.r_, body_b.quat_, body_b.homothety_);
-  obb_b.enlarge(rcut_inc);
-
-  for (int i = threadIdx.y; i < nva; i += blockDim.y) {
-    for (int j = threadIdx.x; j < nvb; j += blockDim.x) {
-      if (filter_vertex_vertex(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                               &shpb))
-        countVV++;
-    }
-    for (int j = threadIdx.x; j < neb; j += blockDim.x) {
-      if (filter_vertex_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                             &shpb))
-        countVE++;
-    }
-    for (int j = threadIdx.x; j < nfb; j += blockDim.x) {
-      if (filter_vertex_face(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                             &shpb))
-        countVF++;
-    }
+  PairContactCounts r;
+  for (int i = l.ty; i < nva; i += l.by) {
+    for (int j = l.tx; j < nvb; j += l.bx)
+      if (filter_vertex_vertex(rcut_inc, va, a.homothety_, i, &shpa, vb, b.homothety_, j, &shpb)) r.c[0]++;
+    for (int j = l.tx; j < neb; j += l.bx)
+      if (filter_vertex_edge(rcut_inc, va, a.homothety_, i, &shpa, vb, b.homothety_, j, &shpb)) r.c[1]++;
+    for (int j = l.tx; j < nfb; j += l.bx)
+      if (filter_vertex_face(rcut_inc, va, a.homothety_, i, &shpa, vb, b.homothety_, j, &shpb)) r.c[2]++;
   }
-
-  // Edge-Edge
-  for (int i = threadIdx.y; i < nea; i += blockDim.y) {
-    for (int j = threadIdx.x; j < neb; j += blockDim.x) {
-      if (filter_edge_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j, &shpb))
-        countEE++;
-    }
+  for (int i = l.ty; i < nea; i += l.by)
+    for (int j = l.tx; j < neb; j += l.bx)
+      if (filter_edge_edge(rcut_inc, va, a.homothety_, i, &shpa, vb, b.homothety_, j, &shpb)) r.c[3]++;
+  for (int j = l.ty; j < nvb; j += l.by) {
+    for (int i = l.tx; i < nea; i += l.bx)
+      if (filter_vertex_edge(rcut_inc, vb, b.homothety_, j, &shpb, va, a.homothety_, i, &shpa)) r.c[4]++;
+    for (int i = l.tx; i < nfa; i += l.bx)
+      if (filter_vertex_face(rcut_inc, vb, b.homothety_, j, &shpb, va, a.homothety_, i, &shpa)) r.c[5]++;
   }
+  return r;
+}
 
-  // B→A: reverse VE, VF
-  for (int j = threadIdx.y; j < nvb; j += blockDim.y) {
-    for (int i = threadIdx.x; i < nea; i += blockDim.x) {
-      if (filter_vertex_edge(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                             &shpa))
-        countVE++;
-    }
-    for (int i = threadIdx.x; i < nfa; i += blockDim.x) {
-      if (filter_vertex_face(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                             &shpa))
-        countVF++;
-    }
+/// @brief Block-wide sum of NTypesPP counters (result valid on thread 0). Every thread of the block must call it.
+ONIKA_HOST_DEVICE_FUNC inline void block_sum_pp(const int (&value)[InteractionTypeId::NTypesPP],
+                                                int (&total)[InteractionTypeId::NTypesPP]) {
+#ifdef EXADEM_PAIR_BLOCK_DEVICE
+  using BlockReduce = cub::BlockReduce<int, kPairBlockThreads>;
+  ONIKA_CU_BLOCK_SHARED typename BlockReduce::TempStorage tmp;
+  for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
+    total[t] = BlockReduce(tmp).Sum(value[t]);
+    ONIKA_CU_BLOCK_SYNC();
   }
+#else
+  for (int t = 0; t < InteractionTypeId::NTypesPP; t++) total[t] = value[t];
+#endif
+}
 
-  // Block reduce
-  int types[4] = {countVV, countVE, countVF, countEE};
-  for (int t = 0; t < 4; t++) {
-    int agg = BlockReduce(temp_storage).Sum(types[t]);
-    __syncthreads();
-    if (threadIdx.x == 0 && threadIdx.y == 0) count_data[idx][t] = agg;
+/// @brief Block-wide exclusive prefix sum of NTypesPP counters, in thread order. Every thread of the block must call
+/// it.
+ONIKA_HOST_DEVICE_FUNC inline void block_exclusive_sum_pp(const int (&value)[InteractionTypeId::NTypesPP],
+                                                          int (&prefix)[InteractionTypeId::NTypesPP]) {
+#ifdef EXADEM_PAIR_BLOCK_DEVICE
+  using BlockScan = cub::BlockScan<int, kPairBlockThreads, cub::BLOCK_SCAN_RAKING>;
+  ONIKA_CU_BLOCK_SHARED typename BlockScan::TempStorage tmp;
+  for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
+    BlockScan(tmp).ExclusiveSum(value[t], prefix[t]);
+    ONIKA_CU_BLOCK_SYNC();
   }
+#else
+  for (int t = 0; t < InteractionTypeId::NTypesPP; t++) prefix[t] = 0;
+#endif
 }
 
 // ============================================================
-// Stage 4: Fill Classifier per particle pair
-// 1 block = 1 particle pair (PCCP)
+// Stage 3: Count interactions per particle pair
 // ============================================================
-/// @brief Default history hook of FillInteractionsPPKernel: VV contacts start without friction.
+template <typename CellsT>
+struct CountInteractionsPPFunc {
+  CellsT cells;
+  VertexField* vertex_fields;
+  const shape* shps;
+  double rcut_inc;
+  const uint32_t* pp_cell_i;
+  const uint32_t* pp_cell_j;
+  const uint16_t* pp_p_i;
+  const uint16_t* pp_p_j;
+  InteractionTypePerCellCounter* count_data;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t idx) const {
+    const PairBlockLayout l;
+    const uint32_t cell_a = pp_cell_i[idx];
+    const uint32_t cell_b = pp_cell_j[idx];
+    const uint16_t pa = pp_p_i[idx];
+    const uint16_t pb = pp_p_j[idx];
+    const auto body_a = load(cells[cell_a], pa);
+    const auto body_b = load(cells[cell_b], pb);
+    const ParticleVertexView va = {pa, vertex_fields[cell_a]};
+    const ParticleVertexView vb = {pb, vertex_fields[cell_b]};
+    const PairContactCounts n =
+        count_pair_contacts(l, rcut_inc, va, body_a, shps[body_a.type_], vb, body_b, shps[body_b.type_]);
+
+    const int counts[InteractionTypeId::NTypesPP] = {n.c[0], n.c[1] + n.c[4], n.c[2] + n.c[5], n.c[3]};
+    int total[InteractionTypeId::NTypesPP];
+    block_sum_pp(counts, total);
+    if (ONIKA_CU_THREAD_IDX == 0) {
+      for (int t = 0; t < InteractionTypeId::NTypesPP; t++) count_data[idx][t] = total[t];
+    }
+  }
+};
+
+// ============================================================
+// Stage 4: Fill Classifier per particle pair
+// ============================================================
+/// @brief Default history hook of FillInteractionsPPFunc: VV contacts start without friction.
 struct NoPairHistory {
   ONIKA_HOST_DEVICE_FUNC inline void operator()(size_t, PlaceholderInteraction&) const {}
 };
 
-template <int BLOCKX, int BLOCKY, typename CellsT, typename HistoryT = NoPairHistory>
-__global__ __launch_bounds__(64, 10) void FillInteractionsPPKernel(
-    CellsT cells, VertexField* __restrict__ vertex_fields, const shape* __restrict__ shps, double rcut_inc,
-    uint32_t* __restrict__ pp_cell_i, uint32_t* __restrict__ pp_cell_j, uint16_t* __restrict__ pp_p_i,
-    uint16_t* __restrict__ pp_p_j, uint8_t* __restrict__ pp_ghost,
-    InteractionTypePerCellCounter* __restrict__ prefix_data, InteractionParticleAccessor interactions, size_t num_pairs,
-    HistoryT history = {}) {
-  using BlockScan = cub::BlockScan<int, BLOCKX, cub::BLOCK_SCAN_RAKING, BLOCKY>;
-  __shared__ typename BlockScan::TempStorage temp_storage;
+template <typename CellsT, typename HistoryT = NoPairHistory>
+struct FillInteractionsPPFunc {
+  CellsT cells;
+  VertexField* vertex_fields;
+  const shape* shps;
+  double rcut_inc;
+  const uint32_t* pp_cell_i;
+  const uint32_t* pp_cell_j;
+  const uint16_t* pp_p_i;
+  const uint16_t* pp_p_j;
+  const uint8_t* pp_ghost;
+  const InteractionTypePerCellCounter* prefix_data;
+  mutable InteractionParticleAccessor interactions;  // onika calls const functors
+  HistoryT history = {};
 
-  size_t idx = blockIdx.x;
-  if (idx >= num_pairs) return;
-
-  uint32_t cell_a = pp_cell_i[idx];
-  uint32_t cell_b = pp_cell_j[idx];
-  uint16_t pa = pp_p_i[idx];
-  uint16_t pb = pp_p_j[idx];
-  uint8_t ghost_flag = pp_ghost[idx];
-
-  auto body_a = load(cells[cell_a], pa);
-  auto body_b = load(cells[cell_b], pb);
-  const auto& shpa = shps[body_a.type_];
-  const auto& shpb = shps[body_b.type_];
-  ParticleVertexView vertices_a = {pa, vertex_fields[cell_a]};
-  ParticleVertexView vertices_b = {pb, vertex_fields[cell_b]};
-
-  const int nva = shpa.get_number_of_vertices();
-  const int nea = shpa.get_number_of_edges();
-  const int nfa = shpa.get_number_of_faces();
-  const int nvb = shpb.get_number_of_vertices();
-  const int neb = shpb.get_number_of_edges();
-  const int nfb = shpb.get_number_of_faces();
-
-  // Count pass with directional counters
-  int count1 = 0;  // VV A→B
-  int count2 = 0;  // VE A→B
-  int count3 = 0;  // VF A→B
-  int count4 = 0;  // EE
-  int count5 = 0;  // VE B→A
-  int count6 = 0;  // VF B→A
-
-  for (int i = threadIdx.y; i < nva; i += blockDim.y) {
-    for (int j = threadIdx.x; j < nvb; j += blockDim.x)
-      if (filter_vertex_vertex(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                               &shpb))
-        count1++;
-    for (int j = threadIdx.x; j < neb; j += blockDim.x)
-      if (filter_vertex_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                             &shpb))
-        count2++;
-    for (int j = threadIdx.x; j < nfb; j += blockDim.x)
-      if (filter_vertex_face(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                             &shpb))
-        count3++;
-  }
-  for (int i = threadIdx.y; i < nea; i += blockDim.y)
-    for (int j = threadIdx.x; j < neb; j += blockDim.x)
-      if (filter_edge_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j, &shpb))
-        count4++;
-  for (int j = threadIdx.y; j < nvb; j += blockDim.y) {
-    for (int i = threadIdx.x; i < nea; i += blockDim.x)
-      if (filter_vertex_edge(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                             &shpa))
-        count5++;
-    for (int i = threadIdx.x; i < nfa; i += blockDim.x)
-      if (filter_vertex_face(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                             &shpa))
-        count6++;
+  ONIKA_HOST_DEVICE_FUNC inline void add(int type, int& slot, PlaceholderInteraction& item) const {
+    item.pair_.type_ = type;
+    item.reset();
+    interactions[type].set(slot, item);
+    interactions[type].update(slot++, item);
   }
 
-  // BlockScan for prefix per type
-  int counts[InteractionTypeId::NTypesPP] = {count1, count2 + count5, count3 + count6, count4};
-  int prefix[InteractionTypeId::NTypesPP];
-  InteractionTypePerCellCounter sdata = prefix_data[idx];
-  for (int t = 0; t < InteractionTypeId::NTypesPP; t++) {
-    BlockScan(temp_storage).ExclusiveSum(counts[t], prefix[t]);
-    __syncthreads();
-    prefix[t] += sdata[t];
-  }
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t idx) const {
+    const PairBlockLayout l;
+    const uint32_t cell_a = pp_cell_i[idx];
+    const uint32_t cell_b = pp_cell_j[idx];
+    const uint16_t pa = pp_p_i[idx];
+    const uint16_t pb = pp_p_j[idx];
+    const auto body_a = load(cells[cell_a], pa);
+    const auto body_b = load(cells[cell_b], pb);
+    const shape& shpa = shps[body_a.type_];
+    const shape& shpb = shps[body_b.type_];
+    const ParticleVertexView vertices_a = {pa, vertex_fields[cell_a]};
+    const ParticleVertexView vertices_b = {pb, vertex_fields[cell_b]};
 
-  // Prepare interaction item
-  PlaceholderInteraction item = {};
-  item.pair_.pi_.id_ = body_a.id_;
-  item.pair_.pi_.cell_ = cell_a;
-  item.pair_.pi_.p_ = pa;
-  item.pair_.pj_.id_ = body_b.id_;
-  item.pair_.pj_.cell_ = cell_b;
-  item.pair_.pj_.p_ = pb;
-  item.pair_.ghost_ = ghost_flag;
-  item.pair_.swap_ = false;
+    const int nva = shpa.get_number_of_vertices();
+    const int nea = shpa.get_number_of_edges();
+    const int nfa = shpa.get_number_of_faces();
+    const int nvb = shpb.get_number_of_vertices();
+    const int neb = shpb.get_number_of_edges();
+    const int nfb = shpb.get_number_of_faces();
 
-  // Fill pass A→B (skip loops if no interactions)
-  if (count1 > 0 || count2 > 0 || count3 > 0) {
-    for (int i = threadIdx.y; i < nva; i += blockDim.y) {
-      if (count1 > 0) {
-        for (int j = threadIdx.x; j < nvb; j += blockDim.x) {
-          if (filter_vertex_vertex(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
+    const PairContactCounts n = count_pair_contacts(l, rcut_inc, vertices_a, body_a, shpa, vertices_b, body_b, shpb);
+    const int count1 = n.c[0], count2 = n.c[1], count3 = n.c[2], count4 = n.c[3], count5 = n.c[4], count6 = n.c[5];
+
+    // Slots of this thread in the classifier, per type
+    const int counts[InteractionTypeId::NTypesPP] = {count1, count2 + count5, count3 + count6, count4};
+    int prefix[InteractionTypeId::NTypesPP];
+    block_exclusive_sum_pp(counts, prefix);
+    const InteractionTypePerCellCounter sdata = prefix_data[idx];
+    for (int t = 0; t < InteractionTypeId::NTypesPP; t++) prefix[t] += sdata[t];
+
+    PlaceholderInteraction item = {};
+    item.pair_.pi_.id_ = body_a.id_;
+    item.pair_.pi_.cell_ = cell_a;
+    item.pair_.pi_.p_ = pa;
+    item.pair_.pj_.id_ = body_b.id_;
+    item.pair_.pj_.cell_ = cell_b;
+    item.pair_.pj_.p_ = pb;
+    item.pair_.ghost_ = pp_ghost[idx];
+    item.pair_.swap_ = false;
+
+    // A -> B
+    if (count1 > 0 || count2 > 0 || count3 > 0) {
+      for (int i = l.ty; i < nva; i += l.by) {
+        item.pair_.pi_.sub_ = i;
+        if (count1 > 0) {
+          for (int j = l.tx; j < nvb; j += l.bx) {
+            if (filter_vertex_vertex(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_,
+                                     j, &shpb)) {
+              item.pair_.pj_.sub_ = j;
+              item.pair_.type_ = InteractionTypeId::VertexVertex;
+              item.reset();
+              history(idx, item);
+              interactions[InteractionTypeId::VertexVertex].set(prefix[InteractionTypeId::VertexVertex], item);
+              interactions[InteractionTypeId::VertexVertex].update(prefix[InteractionTypeId::VertexVertex]++, item);
+            }
+          }
+        }
+        if (count2 > 0) {
+          for (int j = l.tx; j < neb; j += l.bx) {
+            if (filter_vertex_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
                                    &shpb)) {
-            item.pair_.pi_.sub_ = i;
-            item.pair_.pj_.sub_ = j;
-            item.pair_.type_ = InteractionTypeId::VertexVertex;
-            item.pair_.swap_ = false;
-            item.reset();
-            history(idx, item);
-            interactions[InteractionTypeId::VertexVertex].set(prefix[InteractionTypeId::VertexVertex], item);
-            interactions[InteractionTypeId::VertexVertex].update(prefix[InteractionTypeId::VertexVertex]++, item);
+              item.pair_.pj_.sub_ = j;
+              add(InteractionTypeId::VertexEdge, prefix[InteractionTypeId::VertexEdge], item);
+            }
+          }
+        }
+        if (count3 > 0) {
+          for (int j = l.tx; j < nfb; j += l.bx) {
+            if (filter_vertex_face(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
+                                   &shpb)) {
+              item.pair_.pj_.sub_ = j;
+              add(InteractionTypeId::VertexFace, prefix[InteractionTypeId::VertexFace], item);
+            }
           }
         }
       }
-      if (count2 > 0) {
-        for (int j = threadIdx.x; j < neb; j += blockDim.x) {
-          if (filter_vertex_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                                 &shpb)) {
+    }
+
+    // EE
+    if (count4 > 0) {
+      for (int i = l.ty; i < nea; i += l.by) {
+        for (int j = l.tx; j < neb; j += l.bx) {
+          if (filter_edge_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
+                               &shpb)) {
             item.pair_.pi_.sub_ = i;
             item.pair_.pj_.sub_ = j;
-            item.pair_.type_ = InteractionTypeId::VertexEdge;
-            item.pair_.swap_ = false;
-            item.reset();
-            interactions[InteractionTypeId::VertexEdge].set(prefix[InteractionTypeId::VertexEdge], item);
-            interactions[InteractionTypeId::VertexEdge].update(prefix[InteractionTypeId::VertexEdge]++, item);
+            add(InteractionTypeId::EdgeEdge, prefix[InteractionTypeId::EdgeEdge], item);
           }
         }
       }
-      if (count3 > 0) {
-        for (int j = threadIdx.x; j < nfb; j += blockDim.x) {
-          if (filter_vertex_face(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                                 &shpb)) {
-            item.pair_.pi_.sub_ = i;
-            item.pair_.pj_.sub_ = j;
-            item.pair_.type_ = InteractionTypeId::VertexFace;
-            item.pair_.swap_ = false;
-            item.reset();
-            interactions[InteractionTypeId::VertexFace].set(prefix[InteractionTypeId::VertexFace], item);
-            interactions[InteractionTypeId::VertexFace].update(prefix[InteractionTypeId::VertexFace]++, item);
+    }
+
+    // B -> A
+    if (count5 > 0 || count6 > 0) {
+      gpu_swap(item.pair_.pi_.id_, item.pair_.pj_.id_);
+      gpu_swap(item.pair_.pi_.cell_, item.pair_.pj_.cell_);
+      gpu_swap(item.pair_.pi_.p_, item.pair_.pj_.p_);
+      item.pair_.swap_ = true;
+      for (int j = l.ty; j < nvb; j += l.by) {
+        item.pair_.pi_.sub_ = j;
+        if (count5 > 0) {
+          for (int i = l.tx; i < nea; i += l.bx) {
+            if (filter_vertex_edge(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
+                                   &shpa)) {
+              item.pair_.pj_.sub_ = i;
+              add(InteractionTypeId::VertexEdge, prefix[InteractionTypeId::VertexEdge], item);
+            }
+          }
+        }
+        if (count6 > 0) {
+          for (int i = l.tx; i < nfa; i += l.bx) {
+            if (filter_vertex_face(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
+                                   &shpa)) {
+              item.pair_.pj_.sub_ = i;
+              add(InteractionTypeId::VertexFace, prefix[InteractionTypeId::VertexFace], item);
+            }
           }
         }
       }
     }
   }
+};
 
-  // EE
-  if (count4 > 0) {
-    for (int i = threadIdx.y; i < nea; i += blockDim.y) {
-      for (int j = threadIdx.x; j < neb; j += blockDim.x) {
-        if (filter_edge_edge(rcut_inc, vertices_a, body_a.homothety_, i, &shpa, vertices_b, body_b.homothety_, j,
-                             &shpb)) {
-          item.pair_.pi_.sub_ = i;
-          item.pair_.pj_.sub_ = j;
-          item.pair_.type_ = InteractionTypeId::EdgeEdge;
-          item.pair_.swap_ = false;
-          item.reset();
-          interactions[InteractionTypeId::EdgeEdge].set(prefix[InteractionTypeId::EdgeEdge], item);
-          interactions[InteractionTypeId::EdgeEdge].update(prefix[InteractionTypeId::EdgeEdge]++, item);
-        }
-      }
-    }
+/// @brief Launch options of the stage 3 and 4 functors: their cub block primitives need exactly kPairBlockThreads.
+inline onika::parallel::BlockParallelForOptions pair_block_options() {
+  if (onika::parallel::ParallelExecutionContext::gpu_block_size() < kPairBlockThreads) {
+    color_log::error("nbh_gpu_pccp", "the GPU block size must be at least " + std::to_string(kPairBlockThreads));
   }
-
-  // Swap for B→A
-  if (count5 > 0 || count6 > 0) {
-    gpu_swap(item.pair_.pi_.id_, item.pair_.pj_.id_);
-    gpu_swap(item.pair_.pi_.cell_, item.pair_.pj_.cell_);
-    gpu_swap(item.pair_.pi_.p_, item.pair_.pj_.p_);
-    item.pair_.swap_ = true;
-
-    for (int j = threadIdx.y; j < nvb; j += blockDim.y) {
-      if (count5 > 0) {
-        for (int i = threadIdx.x; i < nea; i += blockDim.x) {
-          if (filter_vertex_edge(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                                 &shpa)) {
-            item.pair_.pi_.sub_ = j;
-            item.pair_.pj_.sub_ = i;
-            item.pair_.type_ = InteractionTypeId::VertexEdge;
-            item.reset();
-            interactions[InteractionTypeId::VertexEdge].set(prefix[InteractionTypeId::VertexEdge], item);
-            interactions[InteractionTypeId::VertexEdge].update(prefix[InteractionTypeId::VertexEdge]++, item);
-          }
-        }
-      }
-      if (count6 > 0) {
-        for (int i = threadIdx.x; i < nfa; i += blockDim.x) {
-          if (filter_vertex_face(rcut_inc, vertices_b, body_b.homothety_, j, &shpb, vertices_a, body_a.homothety_, i,
-                                 &shpa)) {
-            item.pair_.pi_.sub_ = j;
-            item.pair_.pj_.sub_ = i;
-            item.pair_.type_ = InteractionTypeId::VertexFace;
-            item.reset();
-            interactions[InteractionTypeId::VertexFace].set(prefix[InteractionTypeId::VertexFace], item);
-            interactions[InteractionTypeId::VertexFace].update(prefix[InteractionTypeId::VertexFace]++, item);
-          }
-        }
-      }
-    }
-  }
+  onika::parallel::BlockParallelForOptions opts;
+  opts.max_block_size = kPairBlockThreads;
+  return opts;
 }
+
+}  // namespace exaDEM
+
+namespace onika {
+namespace parallel {
+template <typename CellsT>
+struct BlockParallelForFunctorTraits<exaDEM::CountInteractionsPPFunc<CellsT>> {
+  static inline constexpr bool CudaCompatible = true;
+};
+template <typename CellsT, typename HistoryT>
+struct BlockParallelForFunctorTraits<exaDEM::FillInteractionsPPFunc<CellsT, HistoryT>> {
+  static inline constexpr bool CudaCompatible = true;
+};
+}  // namespace parallel
+}  // namespace onika
+
+namespace exaDEM {
 
 /// @brief Zeroes info_cell_pair.offset_/size_ for every cell pair, ahead of the atomic accumulation pass.
 struct ResetCellPairCountsFunc {

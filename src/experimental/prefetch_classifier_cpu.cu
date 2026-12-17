@@ -49,7 +49,7 @@ class PrefetchClassifierCPU : public OperatorNode {
     color_log::error("prefetch_classifier_cpu", "This operator only works on GPU.");
 #else
     onikaStream_t st = global_cuda_ctx()->getThreadStream(0);
-    prefetch_classifier(*ic, cudaCpuDeviceId, st);
+    prefetch_classifier(*ic, exaDEM::gpu::kCpuDeviceId, st);
     ONIKA_CU_STREAM_SYNCHRONIZE(st);
 #endif
   }

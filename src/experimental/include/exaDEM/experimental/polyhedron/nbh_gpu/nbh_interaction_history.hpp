@@ -41,9 +41,9 @@ struct InteractionHistory {
   }
 
   void prefetch_gpu(onikaStream_t& st) {
-    ONIKA_PREFETCH(start_.data(), start_.size() * sizeof(size_t), 0, st);
-    ONIKA_PREFETCH(size_.data(), size_.size() * sizeof(size_t), 0, st);
-    ONIKA_PREFETCH(data_.data(), data_.size() * sizeof(PlaceholderInteraction), 0, st);
+    exaDEM::gpu::prefetch(start_.data(), start_.size() * sizeof(size_t), 0, st);
+    exaDEM::gpu::prefetch(size_.data(), size_.size() * sizeof(size_t), 0, st);
+    exaDEM::gpu::prefetch(data_.data(), data_.size() * sizeof(PlaceholderInteraction), 0, st);
   }
 };
 

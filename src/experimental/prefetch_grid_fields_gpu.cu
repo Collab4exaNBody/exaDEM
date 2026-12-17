@@ -17,14 +17,19 @@ specific language governing permissions and limitations
 under the License.
 */
 
-#include <exanb/core/domain.h>
-#include <exanb/core/grid.h>
-#include <exanb/core/make_grid_variant_operator.h>
+
 #include <omp.h>
 #include <onika/scg/operator.h>
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
+// exaNBody
+
+#include <exanb/core/domain.h>
+#include <exanb/core/grid.h>
+#include <exanb/core/make_grid_variant_operator.h>
+
+// exaDEM
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_cell_data.hpp>
 #include <exaDEM/traversal.hpp>
 #include <vector>
@@ -34,7 +39,7 @@ using namespace exanb;
 
 /**
  * @brief Prefetches the whole storage of every cell in cell_indices[0..n_cells) to `device`.
- * `device` may be cudaCpuDeviceId to prefetch back to host.
+ * `device` may be exaDEM::gpu::kCpuDeviceId to prefetch back to host.
  */
 template <typename GridCellsT>
 inline void prefetch_grid_cells(GridCellsT* grid_cells, const size_t* cell_indices, size_t n_cells, int device,
@@ -46,7 +51,7 @@ inline void prefetch_grid_cells(GridCellsT* grid_cells, const size_t* cell_indic
     for (size_t i = 0; i < n_cells; i++) {
       auto& cell = grid_cells[cell_indices[i]];
       if (cell.size() <= 0) continue;
-      ONIKA_PREFETCH(cell.storage_ptr(), cell.storage_size(), device, st);
+      exaDEM::gpu::prefetch(cell.storage_ptr(), cell.storage_size(), device, st);
     }
   }
 }
