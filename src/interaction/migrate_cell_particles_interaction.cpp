@@ -106,8 +106,6 @@ class MigrateCellParticlesInteraction : public OperatorNode {
   // MPI buffer size for exchanges
   ADD_SLOT(long, buffer_size, INPUT, 100000,
            DocString{"Performance tuning parameter. Size of send/receive buffers in number of particles"});
-
-  // threshold, in number of particles, above which a task is generated to copy cell content to send buffer
   ADD_SLOT(long, copy_task_threshold, INPUT, 256,
            DocString{"Performance tuning parameter. Number of particles in a cell above which an asynchronous OpenMP "
                      "task is created to pack particles to send buffer"});
