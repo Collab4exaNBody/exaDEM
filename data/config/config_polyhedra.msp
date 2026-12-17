@@ -20,13 +20,13 @@ chunk_neighbors_impl:
 check_cell_size: check_polyhedra_cell_size
 
 migrate_particles:
-  - migrate_cell_particles_interaction
+  - migrate_cell_particles_interaction_opt
   - rebuild_amr
   - backup_dem
 
 cost_model: dem_cost_model
 
-move_particles_extra_data: move_particles_interaction
+move_particles_extra_data: move_particles_interaction_opt
 
 compute_new_vertices: 
   - compute_vertices:
