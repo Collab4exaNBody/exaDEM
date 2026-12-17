@@ -109,8 +109,6 @@ class MigrateCellParticlesInteraction : public OperatorNode {
   ADD_SLOT(long, copy_task_threshold, INPUT, 256,
            DocString{"Performance tuning parameter. Number of particles in a cell above which an asynchronous OpenMP "
                      "task is created to pack particles to send buffer"});
-
-  // number of receive buffers per peer process. if negative, interpreted as -N * mpi_processes
   ADD_SLOT(long, extra_receive_buffers, INPUT, -1,
            DocString{"Performance tuning parameter. Number of extraneous receive buffers allocated allowing for "
                      "asynchronous (OpenMP task) particle unpacking. A negative value n is interpereted as "
