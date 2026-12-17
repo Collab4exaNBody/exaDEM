@@ -76,14 +76,14 @@ inline void empty_cell_keep_storage(CellT& cell, const AllocT& alloc) {
 
 inline int checked_mpi_count(uint64_t n) {
   if (n > static_cast<uint64_t>(INT_MAX)) {
-    onika::fatal_error() << "migrate_cell_particles_interaction (opt/gpu): message too large (" << n << " elements)"
+    onika::fatal_error() << "migrate_cell_particles_interaction_opt: message too large (" << n << " elements)"
                          << std::endl;
   }
   return static_cast<int>(n);
 }
 
 /*
- * Kernel : one block per cell to send, copies the cell's particles into the contiguous send buffer
+ * One block per cell to send, copies the cell's particles into the contiguous send buffer
  */
 template <class CellsT, class TupleT>
 struct PackCellsFunctor {
@@ -93,7 +93,7 @@ struct PackCellsFunctor {
   const uint32_t* m_count = nullptr;
   TupleT* m_buffer = nullptr;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+  inline void operator()(uint64_t b) const {
     const uint32_t c = m_cell_idx[b];
     const uint32_t n = m_count[b];
     TupleT* __restrict__ out = m_buffer + m_base[b];
@@ -104,7 +104,7 @@ struct PackCellsFunctor {
 };
 
 /*
- * Kernel : computes the destination cell of each incoming particle in the local grid. Particles located outside of the
+ * Computes the destination cell of each incoming particle in the local grid. Particles located outside of the
  * grid or in a ghost cell are reported as errors.
  */
 template <class TupleT>
@@ -112,40 +112,21 @@ struct LocateIncomingFunctor {
   const TupleT* m_particles = nullptr;
   LocateParams m_params = {};
   uint32_t* m_cell = nullptr;
-  KernelErrorInfo* m_error = nullptr;
+  LoopErrorInfo* m_error = nullptr;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
+  inline void operator()(uint64_t i) const {
     const TupleT& t = m_particles[i];
     const Vec3d r = {t[::exanb::field::rx], t[::exanb::field::ry], t[::exanb::field::rz]};
     const IJK loc = locate_grid_cell(m_params, r);
     if (!grid_has_cell(m_params.grid_dims, loc) ||
         inside_grid_shell(m_params.grid_dims, 0, m_params.ghost_layers, loc)) {
       m_cell[i] = PARTICLE_STAYS;
-      report_kernel_error(m_error, i, 0, 0, r.x);
+      report_loop_error(m_error, i, 0, 0, r.x);
     } else {
       m_cell[i] = static_cast<uint32_t>(grid_ijk_to_index(m_params.grid_dims, loc));
     }
   }
 };
-
-}  // namespace particle_motion
-}  // namespace exaDEM
-
-namespace onika {
-namespace parallel {
-template <class CellsT, class TupleT>
-struct BlockParallelForFunctorTraits<exaDEM::particle_motion::PackCellsFunctor<CellsT, TupleT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-template <class TupleT>
-struct ParallelForFunctorTraits<exaDEM::particle_motion::LocateIncomingFunctor<TupleT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-}  // namespace parallel
-}  // namespace onika
-
-namespace exaDEM {
-namespace particle_motion {
 
 template <class GridT, class ItemType>
 struct MigrateParticlesOptScratch {
@@ -153,17 +134,17 @@ struct MigrateParticlesOptScratch {
   using ParticleTuple = typename CellParticles::TupleValueType;
   using CellES = CellExtraDynamicDataStorageT<ItemType>;
   using CellValueT = typename GridCellValues::GridCellValueType;
-  // arrays accessed by kernels
-  MMVector<ParticleTuple> m_send;
-  MMVector<uint32_t> m_send_cell;
-  MMVector<uint64_t> m_send_cell_base;
-  MMVector<uint32_t> m_send_cell_count;
-  MMVector<ParticleTuple> m_recv;
-  MMVector<uint32_t> m_in_cell;
-  MMVector<uint32_t> m_in_src;
-  MMVector<uint32_t> m_in_dst_cell;
-  MMVector<uint32_t> m_in_slot;
-  MMVector<KernelErrorInfo> m_error;
+  // arrays accessed by parallel loops
+  std::vector<ParticleTuple> m_send;
+  std::vector<uint32_t> m_send_cell;
+  std::vector<uint64_t> m_send_cell_base;
+  std::vector<uint32_t> m_send_cell_count;
+  std::vector<ParticleTuple> m_recv;
+  std::vector<uint32_t> m_in_cell;
+  std::vector<uint32_t> m_in_src;
+  std::vector<uint32_t> m_in_dst_cell;
+  std::vector<uint32_t> m_in_slot;
+  std::vector<LoopErrorInfo> m_error;
   CellResizeScratch<GridT> m_resize;
   // host only arrays
   std::vector<MigrateBlockInfo> m_blocks;
@@ -200,10 +181,10 @@ struct MigrateParticlesOptScratch {
 };
 
 /*
- * Optimized replacement of exanb::MigrateCellParticlesES (migrate_cell_particles_interaction), CPU (OpenMP) or GPU
- * execution. Slots are compatible with the original operator (performance tuning slots of the original are not used).
+ * Optimized replacement of exanb::MigrateCellParticlesES (migrate_cell_particles_interaction), OpenMP execution.
+ * Slots are compatible with the original operator (performance tuning slots of the original are not used).
  */
-template <class GridT, class ItemType, bool UseGPU, class MergeOpT = exanb::UpdateValueAdd>
+template <class GridT, class ItemType, class MergeOpT = exanb::UpdateValueAdd>
 class MigrateCellParticlesESOpt : public onika::scg::OperatorNode {
   using CellParticles = typename GridT::CellParticles;
   using ParticleTuple = typename CellParticles::TupleValueType;
@@ -245,13 +226,11 @@ Optimizations :
 - cells staying on the same processor after a load balancing are not copied (storage is kept),
 - one message per partner and data type, one reallocation per cell at most,
 - ghost cells keep their storage when partitioning is unchanged (keep_ghost_storage),
-- deterministic result (independent of thread count and message arrival order), same algorithm on CPU and GPU,
-- _gpu variant : particle data is packed, located and inserted by GPU kernels.
+- deterministic result (independent of thread count and message arrival order).
 )EOF";
   }
 
   inline void execute() override final {
-    const bool use_gpu = UseGPU && gpu_execution_available();
     MPI_Comm comm = *mpi;
     int rank = 0, nprocs = 1;
     MPI_Comm_rank(comm, &rank);
@@ -395,16 +374,15 @@ Optimizations :
     const uint64_t n_self = s.m_otb_begin[rank + 1] - s.m_otb_begin[rank];
 
     // ---------- 4. pack data to send ----------
-    // 4.a particles of whole cells (kernel)
+    // 4.a particles of whole cells
     if (s.m_send.size() < n_send) {
-      s.m_send.resize(n_send);  // grow only : avoids host side initialization of managed memory at each call
+      s.m_send.resize(n_send);  // grow only
     }
     if (n_send_cells > 0) {
       PackCellsFunctor<CellParticles*, ParticleTuple> func = {cells, s.m_send_cell.data(), s.m_send_cell_base.data(),
                                                               s.m_send_cell_count.data(), s.m_send.data()};
-      onika::parallel::BlockParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::block_parallel_for(n_send_cells, func, parallel_execution_context("migrate_pack"), opts);
+      onika::parallel::block_parallel_for(n_send_cells, func, parallel_execution_context("migrate_pack"),
+                                          host_block_parallel_for_options());
     }
     // 4.b particles outside the grid (host)
     for (int p = 0; p < nprocs; p++) {
@@ -691,17 +669,16 @@ Optimizations :
       onika::fatal_error() << name() << ": too many cells (" << n_cells_out << ")" << std::endl;
     }
     s.m_in_cell.resize(n_in);
-    s.m_error.assign(1, KernelErrorInfo{});
+    s.m_error.assign(1, LoopErrorInfo{});
     if (n_in > 0) {
       LocateParams lp = make_locate_params(dom, g);
       lp.ghost_layers = lb_changed ? out_gl : in_gl;
       LocateIncomingFunctor<ParticleTuple> func = {s.m_recv.data(), lp, s.m_in_cell.data(), s.m_error.data()};
-      onika::parallel::ParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::parallel_for(n_in, func, parallel_execution_context("migrate_locate"), opts);
+      onika::parallel::parallel_for(n_in, func, parallel_execution_context("migrate_locate"),
+                                    host_parallel_for_options());
     }
     if (s.m_error[0].count > 0) {
-      const KernelErrorInfo e = s.m_error[0];
+      const LoopErrorInfo e = s.m_error[0];
       const ParticleTuple t = s.m_recv[e.cell];
       onika::fatal_error() << name() << ": P" << rank << " received " << e.count
                            << " particle(s) outside of its grid, first one at " << t[field::rx] << "," << t[field::ry]
@@ -738,13 +715,12 @@ Optimizations :
         s.m_in_slot[pos] = s.m_keep[c] + r;
       }
     }
-    resize_cells_preserving_prefix(this, g, s.m_resize_requests, use_gpu, s.m_resize);
+    resize_cells_preserving_prefix(this, g, s.m_resize_requests, s.m_resize);
     if (n_in > 0) {
       ScatterTuplesFunctor<CellParticles*, ParticleTuple> func = {cells, s.m_recv.data(), s.m_in_src.data(),
                                                                   s.m_in_dst_cell.data(), s.m_in_slot.data()};
-      onika::parallel::ParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::parallel_for(n_in, func, parallel_execution_context("migrate_scatter"), opts);
+      onika::parallel::parallel_for(n_in, func, parallel_execution_context("migrate_scatter"),
+                                    host_parallel_for_options());
     }
 
     // ---------- 9. extra storage of incoming particles (host) ----------
@@ -817,10 +793,10 @@ Optimizations :
     otb_es.clear();
     g.rebuild_particle_offsets();
 
-    ldbg << name() << ": gpu=" << std::boolalpha << use_gpu << ", lb_changed=" << lb_changed << ", es=" << es_active
-         << ", sent=" << n_send << " (" << n_send_cells << " cells), received=" << n_in << " (own=" << n_self
-         << "), otb lost=" << n_otb_lost << ", particles lost=" << n_lost_particles
-         << ", reallocated cells with copy=" << s.m_resize.m_view_cell.size() << std::endl;
+    ldbg << name() << ": lb_changed=" << std::boolalpha << lb_changed << ", es=" << es_active << ", sent=" << n_send
+         << " (" << n_send_cells << " cells), received=" << n_in << " (own=" << n_self << "), otb lost=" << n_otb_lost
+         << ", particles lost=" << n_lost_particles << ", reallocated cells with copy=" << s.m_resize.m_view_cell.size()
+         << std::endl;
   }
 };
 

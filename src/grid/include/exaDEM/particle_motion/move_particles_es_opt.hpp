@@ -27,7 +27,7 @@ namespace exaDEM {
 namespace particle_motion {
 
 /*
- * Kernel 1 : one block per inner cell. Computes the move code of each particle (stays, destination cell, or outside
+ * Step 1 : one block per inner cell. Computes the move code of each particle (stays, destination cell, or outside
  * the local grid) and counts outgoing particles per cell.
  */
 template <class CellsT>
@@ -39,9 +39,9 @@ struct ClassifyMovesFunctor {
   const uint64_t* m_cell_offset = nullptr;
   uint32_t* m_move_code = nullptr;
   uint32_t* m_n_out = nullptr;
-  KernelErrorInfo* m_error = nullptr;
+  LoopErrorInfo* m_error = nullptr;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+  inline void operator()(uint64_t b) const {
     const IJK inner = grid_index_to_ijk(m_inner_dims, b);
     const ssize_t gl = m_params.ghost_layers;
     const IJK src_loc = {inner.i + gl, inner.j + gl, inner.k + gl};
@@ -56,7 +56,7 @@ struct ClassifyMovesFunctor {
       const int mirror = check_mirror_crossing(m_params, r);
       if (mirror != 0) {
         const int axis = (mirror > 0 ? mirror : -mirror) - 1;
-        report_kernel_error(m_error, cell_i, j, mirror, axis == 0 ? r.x : (axis == 1 ? r.y : r.z));
+        report_loop_error(m_error, cell_i, j, mirror, axis == 0 ? r.x : (axis == 1 ? r.y : r.z));
       }
       const uint32_t code = classify_particle(m_params, src_loc, r, m_n_cells);
       codes[j] = code;
@@ -68,7 +68,7 @@ struct ClassifyMovesFunctor {
 };
 
 /*
- * Kernel 2 : one block per cell having outgoing particles. Lists outgoing particles in increasing index order (this
+ * Step 2 : one block per cell having outgoing particles. Lists outgoing particles in increasing index order (this
  * gives a deterministic global ordering of moves), then copies them, with periodic correction applied, into a
  * contiguous buffer.
  */
@@ -85,7 +85,7 @@ struct GatherMovesFunctor {
   uint32_t* m_move_dst = nullptr;
   TupleT* m_gather = nullptr;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+  inline void operator()(uint64_t b) const {
     const uint32_t c = m_src_cells[b];
     const uint64_t begin = m_move_base[b];
     const uint64_t end = m_move_base[b + 1];
@@ -117,7 +117,7 @@ struct GatherMovesFunctor {
 };
 
 /*
- * Kernel 3 : one block per cell having holes to fill. hole[k] <- tail[k], holes and tails are disjoint sets.
+ * Step 3 : one block per cell having holes to fill. hole[k] <- tail[k], holes and tails are disjoint sets.
  */
 template <class CellsT>
 struct CompactCellsFunctor {
@@ -127,7 +127,7 @@ struct CompactCellsFunctor {
   const uint32_t* m_hole = nullptr;
   const uint32_t* m_tail = nullptr;
 
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+  inline void operator()(uint64_t b) const {
     const uint32_t c = m_cell_idx[b];
     const uint64_t end = m_pair_begin[b + 1];
     for (uint64_t k = m_pair_begin[b] + ONIKA_CU_THREAD_IDX; k < end; k += ONIKA_CU_BLOCK_SIZE) {
@@ -136,51 +136,28 @@ struct CompactCellsFunctor {
   }
 };
 
-}  // namespace particle_motion
-}  // namespace exaDEM
-
-namespace onika {
-namespace parallel {
-template <class CellsT>
-struct BlockParallelForFunctorTraits<exaDEM::particle_motion::ClassifyMovesFunctor<CellsT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-template <class CellsT, class TupleT>
-struct BlockParallelForFunctorTraits<exaDEM::particle_motion::GatherMovesFunctor<CellsT, TupleT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-template <class CellsT>
-struct BlockParallelForFunctorTraits<exaDEM::particle_motion::CompactCellsFunctor<CellsT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-}  // namespace parallel
-}  // namespace onika
-
-namespace exaDEM {
-namespace particle_motion {
-
 template <class GridT, class ItemType>
 struct MoveParticlesOptScratch {
   using CellParticles = typename GridT::CellParticles;
   using ParticleTuple = typename CellParticles::TupleValueType;
-  // arrays accessed by kernels
-  MMVector<uint64_t> m_cell_offset;
-  MMVector<uint32_t> m_move_code;
-  MMVector<uint32_t> m_n_out;
-  MMVector<KernelErrorInfo> m_error;
-  MMVector<uint32_t> m_src_cells;
-  MMVector<uint64_t> m_move_base;
-  MMVector<uint32_t> m_move_src_cell;
-  MMVector<uint32_t> m_move_src_idx;
-  MMVector<uint32_t> m_move_dst;
-  MMVector<ParticleTuple> m_gather;
-  MMVector<uint32_t> m_comp_cells;
-  MMVector<uint64_t> m_comp_begin;
-  MMVector<uint32_t> m_comp_hole;
-  MMVector<uint32_t> m_comp_tail;
-  MMVector<uint32_t> m_in_src;  // incoming particles, grouped by destination cell : index in m_gather
-  MMVector<uint32_t> m_in_cell;
-  MMVector<uint32_t> m_in_slot;
+  // arrays accessed by parallel loops
+  std::vector<uint64_t> m_cell_offset;
+  std::vector<uint32_t> m_move_code;
+  std::vector<uint32_t> m_n_out;
+  std::vector<LoopErrorInfo> m_error;
+  std::vector<uint32_t> m_src_cells;
+  std::vector<uint64_t> m_move_base;
+  std::vector<uint32_t> m_move_src_cell;
+  std::vector<uint32_t> m_move_src_idx;
+  std::vector<uint32_t> m_move_dst;
+  std::vector<ParticleTuple> m_gather;
+  std::vector<uint32_t> m_comp_cells;
+  std::vector<uint64_t> m_comp_begin;
+  std::vector<uint32_t> m_comp_hole;
+  std::vector<uint32_t> m_comp_tail;
+  std::vector<uint32_t> m_in_src;  // incoming particles, grouped by destination cell : index in m_gather
+  std::vector<uint32_t> m_in_cell;
+  std::vector<uint32_t> m_in_slot;
   CellResizeScratch<GridT> m_resize;
   // host only arrays
   std::vector<uint32_t> m_n_in;
@@ -198,10 +175,10 @@ struct MoveParticlesOptScratch {
 };
 
 /*
- * Optimized replacement of exanb::MovePaticlesWithES (move_particles_interaction), CPU (OpenMP) or GPU execution.
+ * Optimized replacement of exanb::MovePaticlesWithES (move_particles_interaction), OpenMP execution.
  * Slots are identical to the original operator so that it can be swapped in YAML.
  */
-template <class GridT, class ItemType, bool UseGPU>
+template <class GridT, class ItemType>
 class MoveParticlesESOpt : public onika::scg::OperatorNode {
   using CellParticles = typename GridT::CellParticles;
   using ParticleTuple = typename CellParticles::TupleValueType;
@@ -223,17 +200,15 @@ class MoveParticlesESOpt : public onika::scg::OperatorNode {
     return R"EOF(
 Moves particles across cells after their positions changed, and moves their extra storage (interaction history)
 accordingly. Particles leaving the local grid (or entering a ghost cell) are stored in otb_particles (and their extra
-storage in bes) to be sent to their new owner by migrate_cell_particles_interaction[_opt|_gpu].
+storage in bes) to be sent to their new owner by migrate_cell_particles_interaction[_opt].
 Same slots as move_particles_interaction, optimized implementation :
-- deterministic result (independent of thread count), same algorithm on CPU and GPU,
+- deterministic result (independent of thread count),
 - no global critical section, at most one reallocation per cell,
-- extra storage rebuilt only for modified cells,
-- _gpu variant : particle data is only processed by GPU kernels.
+- extra storage rebuilt only for modified cells.
 )EOF";
   }
 
   inline void execute() override final {
-    const bool use_gpu = UseGPU && gpu_execution_available();
     GridT& g = *grid;
     ParticleVector& otb = *otb_particles;
     OTBES& otb_es = *bes;
@@ -276,9 +251,9 @@ Same slots as move_particles_interaction, optimized implementation :
       s.m_move_code.resize(n_particles);
     }
     s.m_n_out.assign(n_cells, 0);
-    s.m_error.assign(1, KernelErrorInfo{});
+    s.m_error.assign(1, LoopErrorInfo{});
 
-    // ---------- 2. classification kernel ----------
+    // ---------- 2. classification ----------
     if (n_inner_cells > 0 && n_particles > 0) {
       ClassifyMovesFunctor<CellParticles*> func = {cells,
                                                    lp,
@@ -288,12 +263,11 @@ Same slots as move_particles_interaction, optimized implementation :
                                                    s.m_move_code.data(),
                                                    s.m_n_out.data(),
                                                    s.m_error.data()};
-      onika::parallel::BlockParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::block_parallel_for(n_inner_cells, func, parallel_execution_context("move_classify"), opts);
+      onika::parallel::block_parallel_for(n_inner_cells, func, parallel_execution_context("move_classify"),
+                                          host_block_parallel_for_options());
     }
     if (s.m_error[0].count > 0) {
-      const KernelErrorInfo e = s.m_error[0];
+      const LoopErrorInfo e = s.m_error[0];
       const int axis = (e.code > 0 ? e.code : -e.code) - 1;
       onika::fatal_error() << "Cell#" << e.cell << "/P#" << e.particle << " crossed " << char('X' + axis)
                            << (e.code > 0 ? "- mirror" : "+ mirror") << " : " << char('X' + axis) << "=" << e.value
@@ -326,7 +300,7 @@ Same slots as move_particles_interaction, optimized implementation :
     s.m_move_src_idx.resize(n_moves);
     s.m_move_dst.resize(n_moves);
     if (s.m_gather.size() < n_moves) {
-      s.m_gather.resize(n_moves);  // grow only : avoids host side initialization of managed memory at each call
+      s.m_gather.resize(n_moves);  // grow only
     }
     {
       GatherMovesFunctor<CellParticles*, ParticleTuple> func = {cells,
@@ -339,9 +313,8 @@ Same slots as move_particles_interaction, optimized implementation :
                                                                 s.m_move_src_idx.data(),
                                                                 s.m_move_dst.data(),
                                                                 s.m_gather.data()};
-      onika::parallel::BlockParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::block_parallel_for(s.m_src_cells.size(), func, parallel_execution_context("move_gather"), opts);
+      onika::parallel::block_parallel_for(s.m_src_cells.size(), func, parallel_execution_context("move_gather"),
+                                          host_block_parallel_for_options());
     }
 
     // ---------- 5. host side plan ----------
@@ -428,26 +401,23 @@ Same slots as move_particles_interaction, optimized implementation :
       move_extra_storage(cells, es_cells, otb_es, s);
     }
 
-    // ---------- 7. compaction kernel ----------
+    // ---------- 7. compaction ----------
     if (!s.m_comp_cells.empty()) {
       CompactCellsFunctor<CellParticles*> func = {cells, s.m_comp_cells.data(), s.m_comp_begin.data(),
                                                   s.m_comp_hole.data(), s.m_comp_tail.data()};
-      onika::parallel::BlockParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
       onika::parallel::block_parallel_for(s.m_comp_cells.size(), func, parallel_execution_context("move_compact"),
-                                          opts);
+                                          host_block_parallel_for_options());
     }
 
     // ---------- 8. cell storage resize (at most one reallocation per cell) ----------
-    resize_cells_preserving_prefix(this, g, s.m_resize_requests, use_gpu, s.m_resize);
+    resize_cells_preserving_prefix(this, g, s.m_resize_requests, s.m_resize);
 
     // ---------- 9. scatter incoming particles ----------
     if (n_incoming > 0) {
       ScatterTuplesFunctor<CellParticles*, ParticleTuple> func = {cells, s.m_gather.data(), s.m_in_src.data(),
                                                                   s.m_in_cell.data(), s.m_in_slot.data()};
-      onika::parallel::ParallelForOptions opts = {};
-      opts.enable_gpu = use_gpu;
-      onika::parallel::parallel_for(n_incoming, func, parallel_execution_context("move_scatter"), opts);
+      onika::parallel::parallel_for(n_incoming, func, parallel_execution_context("move_scatter"),
+                                    host_parallel_for_options());
     }
 
     // ---------- 10. particles leaving the grid ----------
@@ -458,8 +428,8 @@ Same slots as move_particles_interaction, optimized implementation :
 
     g.rebuild_particle_offsets();
 
-    ldbg << name() << ": gpu=" << std::boolalpha << use_gpu << ", particles=" << n_particles << ", moves=" << n_moves
-         << ", otb=" << otb.size() << ", touched cells=" << s.m_touched.size()
+    ldbg << name() << ": particles=" << n_particles << ", moves=" << n_moves << ", otb=" << otb.size()
+         << ", touched cells=" << s.m_touched.size()
          << ", reallocated cells with copy=" << s.m_resize.m_view_cell.size() << std::endl;
   }
 

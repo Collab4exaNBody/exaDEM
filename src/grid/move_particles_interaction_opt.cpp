@@ -19,25 +19,18 @@
 #include <onika/scg/operator_factory.h>
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exaDEM/interaction/placeholder_interaction.hpp>
-#include <exaDEM/particle_motion/migrate_particles_es_opt.hpp>
+#include <exaDEM/particle_motion/move_particles_es_opt.hpp>
 
 namespace exaDEM {
 using namespace exanb;
-// CPU (OpenMP) optimized version of migrate_cell_particles_interaction
+
+// optimized (OpenMP) version of move_particles_interaction
 template <class GridT>
-using MigrateCellParticlesInteractionOpt =
-    particle_motion::MigrateCellParticlesESOpt<GridT, exaDEM::PlaceholderInteraction, false>;
-// GPU version of migrate_cell_particles_interaction : particle data is packed, located and inserted by GPU kernels
-// (falls back to CPU without GPU)
-template <class GridT>
-using MigrateCellParticlesInteractionGPU =
-    particle_motion::MigrateCellParticlesESOpt<GridT, exaDEM::PlaceholderInteraction, true>;
+using MoveParticlesInteractionOpt = particle_motion::MoveParticlesESOpt<GridT, exaDEM::PlaceholderInteraction>;
 
 // === register factories ===
-ONIKA_AUTORUN_INIT(migrate_cell_particles_interaction_opt) {
-  OperatorNodeFactory::instance()->register_factory("migrate_cell_particles_interaction_opt",
-                                                    make_grid_variant_operator<MigrateCellParticlesInteractionOpt>);
-  OperatorNodeFactory::instance()->register_factory("migrate_cell_particles_interaction_gpu",
-                                                    make_grid_variant_operator<MigrateCellParticlesInteractionGPU>);
+ONIKA_AUTORUN_INIT(move_particles_interaction_opt) {
+  OperatorNodeFactory::instance()->register_factory("move_particles_interaction_opt",
+                                                    make_grid_variant_operator<MoveParticlesInteractionOpt>);
 }
 }  // namespace exaDEM

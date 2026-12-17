@@ -20,21 +20,17 @@
 
 /*
  * Shared building blocks of the optimized particle motion operators
- * (move_particles_interaction_[opt|gpu] and migrate_cell_particles_interaction_[opt|gpu]).
+ * (move_particles_interaction_opt and migrate_cell_particles_interaction_opt).
  *
  * Design principles :
- * - one deterministic algorithm, executed either with OpenMP (CPU) or as GPU kernels (onika parallel_for /
- *   block_parallel_for with enable_gpu). Both executions produce exactly the same particle ordering.
+ * - deterministic algorithm (result independent of the number of threads), executed with OpenMP through onika
+ *   parallel_for / block_parallel_for.
  * - a cell's particle storage is resized at most once per operator call. Reallocations are expensive with managed
  *   memory (cudaMallocManaged + copy + cudaFree).
- * - in GPU mode, particle data is never touched by the host : when a cell storage must grow, new storage is
- *   allocated by the host, filled by a GPU kernel, then adopted by the cell.
- * - extra storage (per particle interaction history) lives in host memory (std::vector on most targets) and is
- *   processed on the host, cell-parallel, without locks.
+ * - extra storage (per particle interaction history) is processed cell-parallel, without locks.
  */
 
 #include <onika/cuda/cuda.h>
-#include <onika/cuda/cuda_context.h>
 #include <onika/memory/allocator.h>
 #include <onika/memory/alloc_strategy.h>
 #include <onika/parallel/block_parallel_for.h>
@@ -50,8 +46,6 @@
 #include <exanb/extra_storage/extra_storage_info.hpp>
 #include <exanb/extra_storage/migration_buffer.hpp>
 
-#include <exaDEM/cub.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -64,23 +58,26 @@ namespace exaDEM {
 namespace particle_motion {
 using namespace exanb;
 
-template <class T>
-using MMVector = onika::memory::CudaMMVector<T>;
-
 using ESInfo = exanb::ExtraStorageInfo;
 using ESUInt = exanb::ExtraStorageInfo::UIntType;
 
 // move code of a particle that stays in its cell
 static inline constexpr uint32_t PARTICLE_STAYS = std::numeric_limits<uint32_t>::max();
 
-// true if this operator can launch GPU kernels (CUDA/HIP build with at least one device)
-inline bool gpu_execution_available() {
-  auto* ctx = onika::scg::OperatorNode::global_cuda_ctx();
-  return ctx != nullptr && ctx->has_devices();
+// options of the parallel loops below : always executed on the host (OpenMP)
+inline onika::parallel::BlockParallelForOptions host_block_parallel_for_options() {
+  onika::parallel::BlockParallelForOptions opts = {};
+  opts.enable_gpu = false;
+  return opts;
+}
+inline onika::parallel::ParallelForOptions host_parallel_for_options() {
+  onika::parallel::ParallelForOptions opts = {};
+  opts.enable_gpu = false;
+  return opts;
 }
 
 /*************************************************************************
- * Device friendly copy of the domain/grid geometry needed to locate particles
+ * Copy of the domain/grid geometry needed to locate particles
  *************************************************************************/
 struct LocateParams {
   Vec3d dom_origin = {0., 0., 0.};
@@ -123,13 +120,13 @@ inline LocateParams make_locate_params(const Domain& domain, const GridT& grid) 
   return p;
 }
 
-ONIKA_HOST_DEVICE_FUNC inline ssize_t positive_mod(ssize_t i, ssize_t n) { return ((i % n) + n) % n; }
+inline ssize_t positive_mod(ssize_t i, ssize_t n) { return ((i % n) + n) % n; }
 
-ONIKA_HOST_DEVICE_FUNC inline ssize_t floor_to_index(double x) { return static_cast<ssize_t>(floor(x)); }
+inline ssize_t floor_to_index(double x) { return static_cast<ssize_t>(floor(x)); }
 
-// same as exanb::domain_periodic_location, usable on GPU : returns the absolute (domain) cell location of r,
+// same as exanb::domain_periodic_location : returns the absolute (domain) cell location of r,
 // and applies the periodic wrapping to r.
-ONIKA_HOST_DEVICE_FUNC inline IJK periodic_location(const LocateParams& p, Vec3d& r) {
+inline IJK periodic_location(const LocateParams& p, Vec3d& r) {
   IJK loc = {floor_to_index((r.x - p.dom_origin.x) / p.dom_cell_size),
              floor_to_index((r.y - p.dom_origin.y) / p.dom_cell_size),
              floor_to_index((r.z - p.dom_origin.z) / p.dom_cell_size)};
@@ -151,12 +148,12 @@ ONIKA_HOST_DEVICE_FUNC inline IJK periodic_location(const LocateParams& p, Vec3d
   return loc;
 }
 
-ONIKA_HOST_DEVICE_FUNC inline bool grid_has_cell(const IJK& dims, const IJK& loc) {
+inline bool grid_has_cell(const IJK& dims, const IJK& loc) {
   return loc.i >= 0 && loc.i < dims.i && loc.j >= 0 && loc.j < dims.j && loc.k >= 0 && loc.k < dims.k;
 }
 
 // cell (grid relative location) containing r in the local grid, without periodic wrapping
-ONIKA_HOST_DEVICE_FUNC inline IJK locate_grid_cell(const LocateParams& p, const Vec3d& r) {
+inline IJK locate_grid_cell(const LocateParams& p, const Vec3d& r) {
   return IJK{floor_to_index((r.x - p.grid_origin.x) / p.grid_cell_size) - p.grid_offset.i,
              floor_to_index((r.y - p.grid_origin.y) / p.grid_cell_size) - p.grid_offset.j,
              floor_to_index((r.z - p.grid_origin.z) / p.grid_cell_size) - p.grid_offset.k};
@@ -164,7 +161,7 @@ ONIKA_HOST_DEVICE_FUNC inline IJK locate_grid_cell(const LocateParams& p, const 
 
 // mirror boundaries cannot be crossed. returns 0 if ok, otherwise (axis+1) for the low side, -(axis+1) for the high
 // side
-ONIKA_HOST_DEVICE_FUNC inline int check_mirror_crossing(const LocateParams& p, const Vec3d& r) {
+inline int check_mirror_crossing(const LocateParams& p, const Vec3d& r) {
   const double rc[3] = {r.x, r.y, r.z};
   const double lo[3] = {p.dom_origin.x, p.dom_origin.y, p.dom_origin.z};
   const double hi[3] = {p.dom_extent.x, p.dom_extent.y, p.dom_extent.z};
@@ -180,8 +177,7 @@ ONIKA_HOST_DEVICE_FUNC inline int check_mirror_crossing(const LocateParams& p, c
  * Returns PARTICLE_STAYS, the destination cell index, or n_cells for a particle leaving the local grid (or entering a
  * ghost cell). r is wrapped according to periodic boundary conditions.
  */
-ONIKA_HOST_DEVICE_FUNC inline uint32_t classify_particle(const LocateParams& p, const IJK& src_loc, Vec3d& r,
-                                                         uint32_t n_cells) {
+inline uint32_t classify_particle(const LocateParams& p, const IJK& src_loc, Vec3d& r, uint32_t n_cells) {
   const Vec3d ro = r;
   const IJK abs_loc = periodic_location(p, r);
   const IJK dst = {abs_loc.i - p.grid_offset.i, abs_loc.j - p.grid_offset.j, abs_loc.k - p.grid_offset.k};
@@ -203,8 +199,8 @@ ONIKA_HOST_DEVICE_FUNC inline uint32_t classify_particle(const LocateParams& p, 
   return n_cells;
 }
 
-// first error detected inside a kernel. count is incremented for each error, details are those of the first one.
-struct KernelErrorInfo {
+// first error detected inside a parallel loop. count is incremented for each error, details are those of the first one.
+struct LoopErrorInfo {
   unsigned long long count = 0;
   unsigned long long cell = 0;
   unsigned long long particle = 0;
@@ -212,8 +208,7 @@ struct KernelErrorInfo {
   double value = 0.0;
 };
 
-ONIKA_HOST_DEVICE_FUNC inline void report_kernel_error(KernelErrorInfo* e, size_t cell, size_t particle, long long code,
-                                                       double value) {
+inline void report_loop_error(LoopErrorInfo* e, size_t cell, size_t particle, long long code, double value) {
   const unsigned long long previous = ONIKA_CU_ATOMIC_ADD(e->count, 1ull);
   if (previous == 0) {
     e->cell = cell;
@@ -224,7 +219,7 @@ ONIKA_HOST_DEVICE_FUNC inline void report_kernel_error(KernelErrorInfo* e, size_
 }
 
 /*************************************************************************
- * Kernels (functors) shared by move and migrate operators
+ * Parallel loop functors shared by move and migrate operators
  *************************************************************************/
 
 // copies the first count[b] particles of cell cell_idx[b] into the (freshly allocated) view b
@@ -234,7 +229,7 @@ struct CopyCellsToViewsFunctor {
   CellsT m_views = nullptr;
   const uint32_t* m_cell_idx = nullptr;
   const uint32_t* m_count = nullptr;
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+  inline void operator()(uint64_t b) const {
     const uint32_t c = m_cell_idx[b];
     const uint32_t n = m_count[b];
     for (uint32_t j = ONIKA_CU_THREAD_IDX; j < n; j += ONIKA_CU_BLOCK_SIZE) {
@@ -251,30 +246,11 @@ struct ScatterTuplesFunctor {
   const uint32_t* m_src = nullptr;  // index in m_buffer (identity if null)
   const uint32_t* m_cell = nullptr;
   const uint32_t* m_slot = nullptr;
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
+  inline void operator()(uint64_t i) const {
     const uint64_t src = (m_src != nullptr) ? m_src[i] : i;
     m_cells[m_cell[i]].set_tuple(m_slot[i], m_buffer[src]);
   }
 };
-
-}  // namespace particle_motion
-}  // namespace exaDEM
-
-namespace onika {
-namespace parallel {
-template <class CellsT>
-struct BlockParallelForFunctorTraits<exaDEM::particle_motion::CopyCellsToViewsFunctor<CellsT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-template <class CellsT, class TupleT>
-struct ParallelForFunctorTraits<exaDEM::particle_motion::ScatterTuplesFunctor<CellsT, TupleT>> {
-  static inline constexpr bool CudaCompatible = true;
-};
-}  // namespace parallel
-}  // namespace onika
-
-namespace exaDEM {
-namespace particle_motion {
 
 /*************************************************************************
  * Cell storage resizing
@@ -289,22 +265,21 @@ struct CellResizeRequest {
 template <class GridT>
 struct CellResizeScratch {
   using CellParticles = typename GridT::CellParticles;
-  MMVector<CellParticles> m_views;
-  MMVector<uint32_t> m_view_cell;
-  MMVector<uint32_t> m_view_count;
+  std::vector<CellParticles> m_views;
+  std::vector<uint32_t> m_view_cell;
+  std::vector<uint32_t> m_view_count;
   std::vector<size_t> m_view_capacity;
   std::vector<uint32_t> m_view_new_size;
 };
 
 /*
  * Resizes each requested cell to new_size, preserving the first 'keep' particles. A cell storage is reallocated at most
- * once, with the capacity given by the regular allocation strategy. New storages are allocated by the host, preserved
- * particles are copied by one kernel for all cells (on GPU : particle data is never accessed by the host), then old
- * storages are released.
+ * once, with the capacity given by the regular allocation strategy. New storages are allocated first, preserved
+ * particles are copied by one parallel loop over all cells, then old storages are released.
  */
 template <class GridT>
 inline void resize_cells_preserving_prefix(onika::scg::OperatorNode* op, GridT& grid,
-                                           const std::vector<CellResizeRequest>& requests, bool use_gpu,
+                                           const std::vector<CellResizeRequest>& requests,
                                            CellResizeScratch<GridT>& scratch) {
   using CellParticles = typename GridT::CellParticles;
   using AllocStrategy = onika::memory::DefaultAllocationStrategy;
@@ -332,7 +307,7 @@ inline void resize_cells_preserving_prefix(onika::scg::OperatorNode* op, GridT& 
       cell.resize(rq.new_size, alloc);  // capacity is already adequate : no reallocation
       assert(cell.capacity() == new_capacity);
     } else {
-      // preserved particles are copied into the new storage by a kernel (GPU, or OpenMP over cells)
+      // preserved particles are copied into the new storage below, in parallel over cells
       scratch.m_view_cell.push_back(rq.cell);
       scratch.m_view_count.push_back(rq.keep);
       scratch.m_view_capacity.push_back(new_capacity);
@@ -352,9 +327,8 @@ inline void resize_cells_preserving_prefix(onika::scg::OperatorNode* op, GridT& 
 
   CopyCellsToViewsFunctor<CellParticles*> func = {cells, scratch.m_views.data(), scratch.m_view_cell.data(),
                                                   scratch.m_view_count.data()};
-  onika::parallel::BlockParallelForOptions opts = {};
-  opts.enable_gpu = use_gpu;
-  onika::parallel::block_parallel_for(n_views, func, op->parallel_execution_context("pm_realloc_copy"), opts);
+  onika::parallel::block_parallel_for(n_views, func, op->parallel_execution_context("pm_realloc_copy"),
+                                      host_block_parallel_for_options());
 
   for (size_t k = 0; k < n_views; k++) {
     auto& cell = cells[scratch.m_view_cell[k]];
