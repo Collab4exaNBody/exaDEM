@@ -98,9 +98,6 @@ class MigrateCellParticlesInteraction : public OperatorNode {
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
   ADD_SLOT(GridT, grid, INPUT_OUTPUT);
 
-  // optional particles "outside the box", not in the grid. (possibly due to move_particles operator)
-  // it is in/out because elements of this array may be swapped (order changed), though it will contain the same
-  // element after operation
   ADD_SLOT(ParticleBuffer, otb_particles, INPUT_OUTPUT, DocString{"Particles outside of local processor's grid"});
   ADD_SLOT(long, buffer_size, INPUT, 100000,
            DocString{"Performance tuning parameter. Size of send/receive buffers in number of particles"});
