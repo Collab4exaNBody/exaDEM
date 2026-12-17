@@ -98,27 +98,16 @@ class MigrateCellParticlesInteraction : public OperatorNode {
   ADD_SLOT(Domain, domain, INPUT, REQUIRED);
   ADD_SLOT(GridT, grid, INPUT_OUTPUT);
 
-  // optional particles "outside the box", not in the grid. (possibly due to move_particles operator)
-  // it is in/out because elements of this array may be swapped (order changed), though it will contain the same
-  // element after operation
   ADD_SLOT(ParticleBuffer, otb_particles, INPUT_OUTPUT, DocString{"Particles outside of local processor's grid"});
-
-  // MPI buffer size for exchanges
   ADD_SLOT(long, buffer_size, INPUT, 100000,
            DocString{"Performance tuning parameter. Size of send/receive buffers in number of particles"});
-
-  // threshold, in number of particles, above which a task is generated to copy cell content to send buffer
   ADD_SLOT(long, copy_task_threshold, INPUT, 256,
            DocString{"Performance tuning parameter. Number of particles in a cell above which an asynchronous OpenMP "
                      "task is created to pack particles to send buffer"});
-
-  // number of receive buffers per peer process. if negative, interpreted as -N * mpi_processes
   ADD_SLOT(long, extra_receive_buffers, INPUT, -1,
            DocString{"Performance tuning parameter. Number of extraneous receive buffers allocated allowing for "
                      "asynchronous (OpenMP task) particle unpacking. A negative value n is interpereted as "
                      "-n*NbMpiProcs"});
-
-  // optional : set to true to force complete destruction and creation of the grid even when lb_block hasn't changed
   ADD_SLOT(bool, force_lb_change, INPUT, false,
            DocString{"Force particle packing/unpacking to and from send buffers even if a load balancing has not been "
                      "triggered"});
