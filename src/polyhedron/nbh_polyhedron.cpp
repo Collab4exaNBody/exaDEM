@@ -117,7 +117,9 @@ class UpdateGridCellInteractionPolyhedron : public OperatorNode {
       return;
     }
 
-    auto [cell_ptr, cell_size] = traversal_real->info();
+    auto [cell_ptr_sb, cell_size_sb] = traversal_real->info();
+    auto cell_ptr = cell_ptr_sb;
+    auto cell_size = cell_size_sb;
 #pragma omp parallel
     {
       // local storage per thread

@@ -61,7 +61,10 @@ class BrokenInterfaceFrictionUpdater : public OperatorNode {
     auto& interfaces = *im;
     const MultiMatContactParamsTAccessor<ContactParams> cp = multimat_cp->get_multimat_accessor();
     auto data_view = ic->get_sticked_interaction_wrapper();
-    auto [dn_ptr, cp_ptr, fn_ptr, ft_ptr] = ic->contact_state(InteractionTypeId::InnerBondId);
+    auto [dn_sb, cp_sb, fn_sb, ft_sb] = ic->contact_state(InteractionTypeId::InnerBondId);
+    auto dn_ptr = dn_sb;
+    auto fn_ptr = fn_sb;
+    auto ft_ptr = ft_sb;
     auto cells = grid->cells();
 
     // No copy from GPU if the data has not been touched by the GPU

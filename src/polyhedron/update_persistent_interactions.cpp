@@ -77,7 +77,9 @@ class UpdatePersistentInteractionsOperator : public OperatorNode {
     const IJK dims = g.dimension();
     auto& cell_interactions = ges->m_data;
 
-    auto [cell_ptr, cell_size] = traversal_real->info();
+    auto [cell_ptr_sb, cell_size_sb] = traversal_real->info();
+    auto cell_ptr = cell_ptr_sb;
+    auto cell_size = cell_size_sb;
 
 #pragma omp parallel
     {
