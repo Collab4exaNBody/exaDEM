@@ -23,7 +23,7 @@ under the License.
 #include <onika/memory/allocator.h>
 
 #include <algorithm>
-#ifdef __GLIBCXX__ // warning
+#ifdef __GLIBCXX__  // warning
 #include <parallel/algorithm>
 #endif
 #include <compare>

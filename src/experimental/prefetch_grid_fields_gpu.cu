@@ -17,7 +17,6 @@ specific language governing permissions and limitations
 under the License.
 */
 
-
 #include <omp.h>
 #include <onika/scg/operator.h>
 #include <onika/scg/operator_factory.h>
