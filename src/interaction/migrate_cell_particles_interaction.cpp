@@ -102,8 +102,6 @@ class MigrateCellParticlesInteraction : public OperatorNode {
   // it is in/out because elements of this array may be swapped (order changed), though it will contain the same
   // element after operation
   ADD_SLOT(ParticleBuffer, otb_particles, INPUT_OUTPUT, DocString{"Particles outside of local processor's grid"});
-
-  // MPI buffer size for exchanges
   ADD_SLOT(long, buffer_size, INPUT, 100000,
            DocString{"Performance tuning parameter. Size of send/receive buffers in number of particles"});
   ADD_SLOT(long, copy_task_threshold, INPUT, 256,
