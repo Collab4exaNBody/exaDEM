@@ -1,22 +1,18 @@
-# Mouvement brownien de sphères de rayon 0.25 confinées dans une sphère englobante fixe.
-# Variante de brownien_sphere_englobante.msp avec des particules 2 fois plus petites.
+# Brownian motion of spheres (radius 0.25) confined in a fixed bounding ball (operator brownian_force).
 #
-# Unités réduites : rayon a = 0.25, masse volumique 1, viscosité eta = 1, kT = 1.
-#   m      = 4/3 pi a^3 rho   = 0.0654     (/8)
-#   zeta_t = 6 pi eta a       = 4.71       (/2)
-#   tau_I  = m / zeta_t       = 0.0139     (/4)
-#   D      = kT / zeta_t      = 0.212      (x2 : les petites diffusent 2 fois plus vite)
-#   tau_B  = a^2 / D          = 0.295      -> tau_I / tau_B = 0.047
-#   contact : kn = 4e4 -> tau_C = sqrt(m/kn) = 1.28e-3 = tau_I / 11 ; dt = 1e-4 = tau_C / 13
-#   (avec kn = 1e4 inchangé, tau_C ne serait que tau_I / 5 : trop proche)
-#   même réseau qu'avant -> ~155 sphères, fraction volumique ~1 %.
-#   durée 50 : déplacement moyen sqrt(6 D t) ~ 8 > rayon de la boule.
+# Reduced units: radius a = 0.25, density 1, viscosity eta = 10, kT = 1.
+#   m      = 4/3 pi a^3 rho   = 0.0654
+#   zeta_t = 6 pi eta a       = 47.1
+#   tau_I  = m / zeta_t       = 1.39e-3   (velocity relaxation time)
+#   D      = kT / zeta_t      = 0.0212    (Stokes-Einstein)
+#   contact: kn = 4e4 -> tau_C = sqrt(m/kn) = 1.28e-3 ; dt = 1e-4 << tau_C, tau_I
+#   about 155 spheres (SC lattice, spacing 1.5, inside a sphere of radius 5), volume fraction ~1 %.
 #
-# Attendu :
-#   - log, énergie cinétique par particule -> 1.5 (= 3/2 kT)
-#   - log, "énergie de rotation" par particule -> 60 (1/2 m w^2 = 3/2 kT x m/I = 1.5 / (0.4 a^2))
-#   - Paraview : 200 images (une toutes les 0.25 unités de temps) pour des trajectoires lisses.
-#   - Pour moins d'agitation : kT: 0.1 (D / 10).
+# Expected:
+#   - log, kinetic energy per particle -> 1.5 (= 3/2 kT, equipartition)
+#   - log, "rotation energy" per particle -> 60 (exaDEM prints 1/2 m w^2 = 3/2 kT x m/I = 1.5 / (0.4 a^2))
+#   - Paraview: particle trajectories (pathlines) show the random walk inside the ball.
+#   - For less agitation: kT: 0.1 (D / 10).
 grid_flavor: grid_flavor_dem
 
 includes:
