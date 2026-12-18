@@ -30,7 +30,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 
 #include <exaDEM/drivers.hpp>
-#include <iomanip>
 #include <vector>
 
 namespace exaDEM {

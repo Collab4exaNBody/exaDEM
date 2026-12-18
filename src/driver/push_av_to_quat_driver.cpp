@@ -35,11 +35,6 @@ struct PushAVToQuatFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<PushAVToQuatFunc> {
-  static constexpr bool use_motion = true;
-};
-
 class PushAngularVelocityToQuaternionDriver : public OperatorNode {
   ADD_SLOT(Drivers, drivers, INPUT_OUTPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(double, physical_time, INPUT, REQUIRED);

@@ -37,14 +37,6 @@ struct ParticleSubLocation {
    * @param P The other particle sub-location to compare with.
    * @return True if the sub-locations are equal, false otherwise.
    */
-  ONIKA_HOST_DEVICE_FUNC bool operator==(ParticleSubLocation& P) {
-    return (id_ == P.id_ && cell_ == P.cell_ && p_ == P.p_ && sub_ == P.sub_);
-  }
-
-  /** @brief Check if two particle sub-locations are equal.
-   * @param P The other particle sub-location to compare with.
-   * @return True if the sub-locations are equal, false otherwise.
-   */
   ONIKA_HOST_DEVICE_FUNC bool operator==(const ParticleSubLocation& P) const {
     return (id_ == P.id_ && cell_ == P.cell_ && p_ == P.p_ && sub_ == P.sub_);
   }
@@ -112,7 +104,6 @@ struct InteractionPair {
   /** @brief Check if the interaction is active.
    * @return True if the interaction is active, false otherwise.
    */
-  ONIKA_HOST_DEVICE_FUNC inline bool active() { return ghost_ != PartnerGhost; }
   ONIKA_HOST_DEVICE_FUNC inline bool active() const { return ghost_ != PartnerGhost; }
 
   /** @brief Check if the interaction is consistent by verifying the consistency of its InteractionPair.
@@ -154,18 +145,6 @@ struct InteractionPair {
   /**
    * @brief Displays the Interaction data.
    */
-  void print() {
-    auto [id_i, cell_i, p_i, sub_i] = owner();
-    auto [id_j, cell_j, p_j, sub_j] = partner();
-    std::cout << "Interaction(type = " << int(type_) << " [cell: " << cell_i << ", idx " << p_i
-              << ", particle id: " << id_i << ", sub: " << sub_i << "] and"
-              << " [cell: " << cell_j << ", idx " << p_j << ", particle id: " << id_j << ", sub: " << sub_j << "]"
-              << " swap: " << int(swap_) << " ghost: " << int(ghost_) << ")" << std::endl;
-  }
-
-  /**
-   * @brief Displays the Interaction data.
-   */
   void print() const {
     auto [id_i, cell_i, p_i, sub_i] = owner();
     auto [id_j, cell_j, p_j, sub_j] = partner();
@@ -183,36 +162,9 @@ struct InteractionPair {
    * @param I The other interaction pair to compare with.
    * @return True if the interaction pairs are equal, false otherwise.
    */
-  ONIKA_HOST_DEVICE_FUNC bool operator==(InteractionPair& I) {
-    auto& me_pi = this->pi_;
-    auto& you_pi = I.pi_;
-    auto& me_pj = this->pj_;
-    auto& you_pj = I.pj_;
-
-    if (me_pi.id_ == you_pi.id_ && me_pj.id_ == you_pj.id_ && me_pi.sub_ == you_pi.sub_ && me_pj.sub_ == you_pj.sub_ &&
-        this->swap_ == I.swap_ && this->type_ == I.type_) {
-      return true;
-    } else {
-      return false;
-    }
-  }
-
-  /** @brief Check if two interaction pairs are equal.
-   * @param I The other interaction pair to compare with.
-   * @return True if the interaction pairs are equal, false otherwise.
-   */
   ONIKA_HOST_DEVICE_FUNC bool operator==(const InteractionPair& I) const {
-    auto& me_pi = this->pi_;
-    auto& you_pi = I.pi_;
-    auto& me_pj = this->pj_;
-    auto& you_pj = I.pj_;
-
-    if (me_pi.id_ == you_pi.id_ && me_pj.id_ == you_pj.id_ && me_pi.sub_ == you_pi.sub_ && me_pj.sub_ == you_pj.sub_ &&
-        this->swap_ == I.swap_ && this->type_ == I.type_) {
-      return true;
-    } else {
-      return false;
-    }
+    return pi_.id_ == I.pi_.id_ && pj_.id_ == I.pj_.id_ && pi_.sub_ == I.pi_.sub_ && pj_.sub_ == I.pj_.sub_ &&
+           swap_ == I.swap_ && type_ == I.type_;
   }
 
   /** @brief Check if an interaction pair is less than another.

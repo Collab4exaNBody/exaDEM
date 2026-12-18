@@ -17,6 +17,7 @@ specific language governing permissions and limitations
 under the License.
 */
 
+#include <filesystem>
 #include <mpi.h>
 #include <onika/log.h>
 #include <onika/scg/operator.h>

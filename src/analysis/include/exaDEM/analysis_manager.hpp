@@ -22,7 +22,6 @@ under the License.
 #include <mpi.h>
 #include <onika/string_utils.h>
 
-#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>

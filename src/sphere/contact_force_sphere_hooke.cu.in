@@ -160,7 +160,6 @@ class ComputeContactClassifierSphereHooke : public OperatorNode {
 
   void check_slots() {
     bool pw = true;
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
     /** polyhedron interactions are defined while the contact sphere operator is used */
     sphere::check_no_polyhedron_interactions(*ic, opertor_name());
 
@@ -173,6 +172,7 @@ class ComputeContactClassifierSphereHooke : public OperatorNode {
         msg += "Please specify the parameter values for each material pair using the operator \"multimat_contact_params\".";
         color_log::error(opertor_name(), msg);
       }
+      multimat_cp->check_drivers(drivers->get_size(), opertor_name());
 
       if (*print_warning && config.has_value()) {
         color_log::warning(
@@ -212,7 +212,7 @@ class ComputeContactClassifierSphereHooke : public OperatorNode {
       }
       /** Some global checks */
       /** Is cohesive force define while it's not used */
-      if constexpr (!LawComboTraits<LawCombo>::cohesive) {
+      if constexpr (CohesiveLaw != CohesiveLawType::Cohesive) {
         if (config->dncut_ > 0) {
           color_log::error(opertor_name(),
                            "dncut is != 0 while the cohesive force is not used. Please, use "

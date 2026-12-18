@@ -82,11 +82,14 @@ struct Cylinder {
   CylinderFields fields_;
   MotionType motion_type_;
 
-  /**
-   * @brief Get the type of the driver (in this case, CYLINDER).
-   * @return The type of the driver.
-   */
-  constexpr DRIVER_TYPE get_type() { return DRIVER_TYPE::CYLINDER; }
+  constexpr DRIVER_TYPE get_type() const { return DRIVER_TYPE::CYLINDER; }
+
+  /** @brief Field accessors. */
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Check that an axis is a component mask: exactly one component equal to 0 and the two others equal to 1.
@@ -116,11 +119,12 @@ struct Cylinder {
                            "cylinder axis, use [0,1,1] (x), [1,0,1] (y) or [1,1,0] (z).");
     }
     if (!is_valid_motion_type(motion_type_, cylinder_valid_motion_types)) {
-      std::exit(EXIT_FAILURE);
+      color_log::error("Cylinder::initialize", "Invalid Motion Type.");
     } else if (!motion.check_motion_coherence(motion_type_)) {
-      std::exit(EXIT_FAILURE);
+      color_log::error("Cylinder::initialize", "Invalid Motion.");
+    } else if (fields_.radius_ <= 0.0) {
+      color_log::error("Cylinder::initialize", "Please, define a positive radius.");
     }
-    assert(fields_.radius_ > 0);
     fields_.center_ = fields_.axis_ * fields_.center_;
   }
 
@@ -143,32 +147,24 @@ struct Cylinder {
   }
 
   /**
-   * @brief Write cylinder information into a stream.
+   * @brief Write the cylinder state as a YAML flow map.
    */
-  void dump_op(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - register_cylinder:" << std::endl;
-    stream << "     id: " << id << std::endl;
-    stream << "     state: { radius: " << fields_.radius_;
+  void dump_state(std::stringstream& stream) const {
+    stream << "{ radius: " << fields_.radius_;
     stream << ", axis: [" << fields_.axis_ << "]";
     stream << ", center: [" << fields_.center_ << "]";
     stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream);
+    stream << ", vrot: [" << fields_.vrot_ << "] }";
   }
 
-  /**
-   * @brief Write cylinder data into a stream, in the plain drivers: storage format (see
-   * dump_drivers/read_drivers), as opposed to dump_op()'s register_cylinder: operator form.
-   */
-  void dump_data(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - type: CYLINDER" << std::endl;
-    stream << "    id: " << id << std::endl;
-    stream << "    state: { radius: " << fields_.radius_;
-    stream << ", axis: [" << fields_.axis_ << "]";
-    stream << ", center: [" << fields_.center_ << "]";
-    stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream, 4);
+  /** @brief Write the cylinder as a register_cylinder operator (see write_op_drivers). */
+  void dump_op(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "register_cylinder:", 5, motion, id, stream);
+  }
+
+  /** @brief Write the cylinder in the drivers: storage format (see dump_drivers/read_drivers). */
+  void dump_data(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "type: CYLINDER", 4, motion, id, stream);
   }
 
   /**
@@ -207,20 +203,6 @@ struct Cylinder {
       }
     }
   }
-
-  /**
-   * @brief Field accessors for position, velocity, forces, and rotation.
-   */
-  // Position getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
-  // Linear velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
-  // Accumulated forces getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
-  // Accumulated moment (torque) getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
-  // Angular velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Compute the direction of the cylinder axis.
@@ -304,14 +286,3 @@ struct DriverProperty<Cylinder> {
   static constexpr bool use_quaternion = false;
 };
 }  // namespace exaDEM
-
-namespace onika {
-namespace memory {
-
-template <>
-struct MemoryUsage<exaDEM::Cylinder> {
-  static inline size_t memory_bytes(const exaDEM::Cylinder& obj) { return onika::memory::memory_bytes(obj); }
-};
-
-}  // namespace memory
-}  // namespace onika

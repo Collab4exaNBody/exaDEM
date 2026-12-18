@@ -36,11 +36,6 @@ struct PushFVRDriverFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<PushFVRDriverFunc> {
-  static constexpr bool use_motion = true;
-};
-
 class PushAccVelocityToPositionDriver : public OperatorNode {
   ADD_SLOT(Drivers, drivers, INPUT_OUTPUT, REQUIRED, DocString{"List of Drivers"});
   ADD_SLOT(double, physical_time, INPUT, REQUIRED);
@@ -50,7 +45,12 @@ class PushAccVelocityToPositionDriver : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-          This operator updates driver centers using their velocities. Not that accelerations are not used.
+          This operator updates driver positions (center, offset, radius, ...) from their velocities and
+          accelerations, according to their motion type (tabulated, shaker, pendulum, expression, ...).
+
+          YAML example:
+
+            - push_f_v_r_driver: { dt_scale: 1.0 }
         )EOF";
   }
 

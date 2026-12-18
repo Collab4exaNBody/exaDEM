@@ -30,28 +30,21 @@ jobs:
         sudo apt-get install -y mpich libmpich-dev
         mpichversion
       
-    - name: Get Onika
-      run: git clone --depth 1 https://github.com/Collab4exaNBody/onika.git        
-#      run: git clone --depth 1 --branch v1.0.6 https://github.com/Collab4exaNBody/onika.git        
-    - name: Configure Onika
-      run: cmake -B ${{github.workspace}}/onika/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/onika/install
-      working-directory: ${{github.workspace}}/onika    
-    - name: Build Onika
-      # Build your program with the given configuration
-      run: cmake --build ${{github.workspace}}/onika/build --target install --config ${{env.BUILD_TYPE}} -j 2 
-      
-    - name: Get ExaNBody
-      run: git clone --depth 1 https://github.com/Collab4exaNBody/exaNBody.git         
-#      run: git clone --depth 1 --branch v2.0.9 https://github.com/Collab4exaNBody/exaNBody.git         
-    - name: Configure ExaNBody
-      run: cmake -B ${{github.workspace}}/exaNBody/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -Donika_DIR=${{github.workspace}}/onika/install -DCMAKE_INSTALL_PREFIX=${{github.workspace}}/exaNBody/install
-      working-directory: ${{github.workspace}}/exaNBody   
-    - name: Build ExaNBody
-      # Build your program with the given configuration
-      run: cmake --build ${{github.workspace}}/exaNBody/build --target install --config ${{env.BUILD_TYPE}} -j 2
-      
+    - name: Toolchain identifier
+      id: toolchain
+      run: echo "id=ubuntu-24.04 gcc-$(gcc -dumpfullversion) $(dpkg-query -W -f='${Package}-${Version} ' mpich libmpich-dev libyaml-cpp-dev)" >> "$GITHUB_OUTPUT"
+
+    - name: Build onika and exaNBody (cached)
+      id: deps
+      uses: ./.github/actions/build-deps
+      with:
+        variant: cpu
+        toolchain: ${{ steps.toolchain.outputs.id }}
+        build-type: ${{env.BUILD_TYPE}}
+        jobs: 4
+
     - name: Configure CMake
-      run: cmake -DCMAKE_CXX_FLAGS="--coverage -g" -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DexaNBody_DIR=${{github.workspace}}/exaNBody/install
+      run: cmake -DCMAKE_CXX_FLAGS="--coverage -g" -B ${{github.workspace}}/build -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DexaNBody_DIR=${{steps.deps.outputs.exanb-dir}}
 
     - name: Build
       # Build your program with the given configuration
@@ -71,10 +64,11 @@ jobs:
         root: ${{github.workspace}}/build/src/
         excludes: |
           exaNBody
+          deps
 
     - name: Generate a code coverage report part2
       working-directory: ${{github.workspace}}/
-      run: gcovr --exclude='exanb/*' --exclude='onika/*' --exclude='exaNBody/*' --exclude='build/*' --gcov-ignore-parse-errors=suspicious_hits.warn --html-details coverage.html
+      run: gcovr --exclude='exanb/*' --exclude='onika/*' --exclude='exaNBody/*' --exclude='deps/*' --exclude='build/*' --gcov-ignore-parse-errors=suspicious_hits.warn --html-details coverage.html
 
     - name: Archive code coverage results
       uses: actions/upload-artifact@v4

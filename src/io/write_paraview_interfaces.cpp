@@ -30,14 +30,10 @@ under the License.
 #include <onika/string_utils.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/interface/interface.hpp>
 #include <exaDEM/interface/interface_printer.hpp>
 #include <exaDEM/shapes.hpp>
-#include <fstream>
-#include <iomanip>
-#include <iostream>
 #include <vector>
 
 namespace exaDEM {

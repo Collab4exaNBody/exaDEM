@@ -22,6 +22,8 @@ under the License.
 #include <onika/string_utils.h>
 #include <yaml-cpp/yaml.h>
 
+#include <exaDEM/color_log.hpp>
+
 #include <exaDEM/interface/rupture_criterion.hpp>
 
 namespace exaDEM {
@@ -49,9 +51,22 @@ struct InnerBondParams {
  * @param b Second InnerBondParams instance.
  * @return true if all fields of both instances are equal; false otherwise.
  */
-inline bool operator==(InnerBondParams& a, InnerBondParams& b) {
+inline bool operator==(const InnerBondParams& a, const InnerBondParams& b) {
   return (a.kn_ == b.kn_) && (a.kt_ == b.kt_) && (a.damp_rate_ == b.damp_rate_) && (a.mode_ == b.mode_) &&
          (a.crit1_ == b.crit1_) && (a.crit2_ == b.crit2_);
+}
+
+/** Prints a warning for each non-physical value. */
+inline void check_values(const InnerBondParams& p, const std::string& where) {
+  auto warn_if = [&where](bool c, const std::string& msg) {
+    if (c) color_log::warning(where, msg);
+  };
+  warn_if(p.kn_ <= 0.0, "kn <= 0: the bond has no normal stiffness.");
+  warn_if(p.kt_ < 0.0, "kt is negative.");
+  warn_if(p.damp_rate_ < 0.0, "damp_rate is negative.");
+  warn_if(p.crit1_ <= 0.0, "g or gn <= 0: the bond breaks as soon as it is loaded.");
+  warn_if(p.mode_ != RuptureMode::EnergyMixedMode && p.crit2_ <= 0.0,
+          "gt or sigma <= 0: the bond breaks as soon as it is loaded.");
 }
 
 /**
@@ -124,19 +139,6 @@ inline void display_multimat(std::string groupA, std::string groupB, InnerBondPa
   lout << line_types << line_params << std::endl;
 }
 
-/**
- * @brief Streams the InnerBondParams as a key-value representation.
- *
- * @tparam STREAM The stream type (e.g., std::ostream).
- * @param stream Output stream to write to.
- * @param params Reference to the InnerBondParams instance to stream.
- */
-template <typename STREAM>
-void streaming(STREAM& stream, InnerBondParams& params) {
-  stream << "{ kn: " << params.kn_ << ", kt: " << params.kt_ << ", damp_rate: " << params.damp_rate_
-         << ", mode: " << exaDEM::display(params.mode_) << ", crit1: " << params.crit1_ << ", crit2: " << params.crit2_
-         << " }";
-}
 }  // namespace exaDEM
 
 // Yaml conversion operators, allows to read potential parameters from config file
@@ -161,7 +163,7 @@ struct convert<InnerBondParams> {
       return false;
     }
     if (!node["damp_rate"]) {
-      lerr << "en is missing\n";
+      lerr << "damp_rate is missing\n";
       return false;
     }
 
@@ -201,7 +203,7 @@ struct convert<InnerBondParams> {
       lerr << "g or (gn and gt) is missing\n";
       return false;
     }
-
+    exaDEM::check_values(v, "InnerBondParams");
     return true;
   }
 };

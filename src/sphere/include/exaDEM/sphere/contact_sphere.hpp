@@ -121,10 +121,9 @@ struct ContactLawFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(t_i, t_j);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -225,10 +224,9 @@ struct ContactLawDriverFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(type, driver_idx);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
     if (contact) {
@@ -256,7 +254,7 @@ struct ContactLawDriverFunc {
 
       // only forces now
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
     } else {
       item.reset();
@@ -321,10 +319,9 @@ struct ContactLawRShapeDriverFunc {
 
     // === Contact Parameters
     const auto& cp = cpa(type, driver_idx);  // ContactParams (Hooke) or HertzParams (Hertz), given by the accessor
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -351,11 +348,11 @@ struct ContactLawRShapeDriverFunc {
 
       // only forces now
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
       if (driver.need_moment()) {
-        EXADEM_CU_ATOMIC_ADD(driver.moment(),
-                             compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
+        EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                 compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
       }
     } else {
       item.reset();

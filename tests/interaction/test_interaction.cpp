@@ -253,6 +253,13 @@ UNIT_TEST(interaction_accessors) {
   CHECK(!I.ignore_other_interactions());
 }
 
+UNIT_TEST(interaction_default_weight_is_one) {
+  Interaction I;
+  CHECK_NEAR(I[attr::weight], 1.0, tol);
+  CHECK_VEC3_NEAR(I[attr::friction], (Vec3d{0, 0, 0}), tol);
+  CHECK_VEC3_NEAR(I[attr::moment], (Vec3d{0, 0, 0}), tol);
+}
+
 UNIT_TEST(interaction_fields_are_independent) {
   Interaction I;
   I[attr::friction] = Vec3d{1, 2, 3};
@@ -396,6 +403,7 @@ UNIT_TEST(inner_bond_broke_interaction) {
   ib.pair_ = make_pair(1, 2, InteractionTypeId::InnerBondId, 1, InteractionPair::OwnerGhost, 3, 4);
   ib[attr::friction] = Vec3d{1, 2, 3};
   ib[attr::en] = 9.0;
+  ib[attr::weight] = 0.3;  // bond scaling, must not leak into the contact
   ib[attr::unbroken] = false;
   Interaction I = exaDEM::broke_interaction(ib);
   CHECK(I.type() == InteractionTypeId::VertexVertex);
@@ -405,6 +413,7 @@ UNIT_TEST(inner_bond_broke_interaction) {
   CHECK(I.pair_.ghost_ == InteractionPair::OwnerGhost);
   CHECK_VEC3_NEAR(I[attr::friction], (Vec3d{1, 2, 3}), tol);
   CHECK_VEC3_NEAR(I[attr::moment], (Vec3d{0, 0, 0}), tol);
+  CHECK_NEAR(I[attr::weight], 1.0, tol);  // a null weight would cancel kn/kt
 }
 
 UNIT_TEST(rupture_criterion_accessors) {

@@ -24,7 +24,6 @@ under the License.
 #include <exaDEM/type/contact.hpp>
 #include <filesystem>
 #include <fstream>
-#include <iomanip>
 #include <iostream>
 #include <exanb/core/grid_fields.h>
 

@@ -19,6 +19,7 @@ under the License.
 #pragma once
 
 #include <onika/cuda/stl_adaptors.h>
+#include <onika/memory/allocator.h>
 
 namespace exaDEM {
 

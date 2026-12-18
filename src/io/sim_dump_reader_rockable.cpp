@@ -36,12 +36,9 @@ under the License.
 #include <exanb/core/check_particles_inside_cell.h>
 
 #include <algorithm>
-#include <chrono>
-#include <ctime>
 #include <exaDEM/drivers.hpp>
 #include <exaDEM/dump_rockable_api.hpp>
 #include <exaDEM/shapes.hpp>
-#include <numeric>
 #include <string>
 
 namespace exaDEM {

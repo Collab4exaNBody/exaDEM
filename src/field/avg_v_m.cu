@@ -23,7 +23,6 @@ under the License.
 #include <exanb/core/grid.h>
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exanb/compute/reduce_cell_particles.h>
-#include <memory>
 
 #include <exaDEM/traversal.hpp>
 

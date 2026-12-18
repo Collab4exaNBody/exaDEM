@@ -34,6 +34,10 @@ Documentation is available here:
 
 [PDF version (37 MB)](https://collab4exanbody.github.io/doc_exaDEM/_static/exadem-1-2-2.pdf), automatically generated from the website — GIFs and similar content don't appear.
 
+## Related tools
+
+- [GrainForge](https://github.com/Collab4exaNBody/GrainForge): a standalone web application to build initial granular configurations (spheres or polyhedra, containers, glued cells) and export them as ready-to-run exaDEM or Rockable input decks.
+
 ## Community Guidelines
 
 For more details, see `CONTRIBUTING.md`. Main guidelines are:

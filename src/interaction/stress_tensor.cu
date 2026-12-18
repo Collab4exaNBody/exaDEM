@@ -68,8 +68,8 @@ struct ComputeStressTensorFunc {
       Vec3d cij = cpp[idx] - pos_i;
       exaDEM::mat3d_atomic_add_contribution(cell[field::stress][i.p_], exanb::tensor(fij, cij));
 
-      // polyhedron - polyhedron || sphere - sphere
-      if constexpr ((type <= 3 && sym == true) || is_innerbond) {
+      // particle - particle (not driver)
+      if constexpr ((type <= InteractionTypeId::LastIdParticle && sym) || is_innerbond) {
         auto& j = I.j();  // id for particle id, cell for cell id, p for
                           // position, sub for vertex id
         auto& cellj = cells[j.cell_];

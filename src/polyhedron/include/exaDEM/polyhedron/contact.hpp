@@ -26,6 +26,7 @@ under the License.
 #include <tuple>
 #include <exanb/core/grid_fields.h>
 #include <exaDEM/atomic.h>
+#include <exaDEM/forcefield/xform_velocity.hpp>
 
 namespace exaDEM {
 namespace polyhedron {
@@ -73,9 +74,8 @@ struct ContactLawFunc {
    * @return Vec3d Velocity vector of the particle.
    */
   template <typename TMPLC>
-  ONIKA_HOST_DEVICE_FUNC inline const Vec3d get_v(TMPLC& cell, const int p) const {
-    const Vec3d res = {cell[field::vx][p], cell[field::vy][p], cell[field::vz][p]};
-    return res;
+  ONIKA_HOST_DEVICE_FUNC inline const Vec3d get_v(TMPLC& cell, const int p, const Vec3d& r) const {
+    return transform_vel(xform, Vec3d{cell[field::vx][p], cell[field::vy][p], cell[field::vz][p]}, r);
   }
 
   /**
@@ -132,30 +132,25 @@ struct ContactLawFunc {
     Vec3d f = {0, 0, 0};
     Vec3d fn = {0, 0, 0};
 
-    // === Contact Force parameters
-    // local copy (not a reference) so kn_/kt_ can be scaled down for particle
-    // pairs with several simultaneous active contacts (see item[attr::weight],
-    // computed per-step by the optional number_weight_contact_polyhedron operator).
-    ContactParams cp = cpa(group_i, group_j);
-    cp.kn_ *= item[attr::weight];
-    cp.kt_ *= item[attr::weight];
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
-
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
-      contact = (contact || dn <= cp.dncut_);
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
+      contact = (contact || dn <= cpa(group_i, group_j).dncut_);
     }
 
     if (contact) {
-      const Vec3d vi = get_v(cell_i, pi.p_);
-      const Vec3d vj = get_v(cell_j, pj.p_);
+      // local copy: kn_/kt_ are scaled by the weight of the contact (see number_weight_contact_polyhedron)
+      ContactParams cp = cpa(group_i, group_j);
+      cp.kn_ *= item[attr::weight];
+      cp.kt_ *= item[attr::weight];
+      const Vec3d vi = get_v(cell_i, pi.p_, ri);
+      const Vec3d vj = get_v(cell_j, pj.p_, rj);
       const auto& m_i = cell_i[field::mass][pi.p_];
       const auto& m_j = cell_j[field::mass][pj.p_];
       double rad_i = shp_i.minkowski(h_i);
       double rad_j = shp_j.minkowski(h_j);
 
       const double meff = compute_effective_mass(m_i, m_j);
-      const double reff = compute_effective_mass(rad_i, rad_j);
+      const double reff = compute_effective_radius(rad_i, rad_j);
 
       contact_force_core<ContactLaw, CohesiveLaw>(dn, n, dt, cp, meff, reff, item[attr::friction], contact_position, ri,
                                                   vi, f, item[attr::moment], vrot_i,  // particle 1
@@ -240,10 +235,9 @@ struct ContactLawDriverFunc {
 
     // === Contact Force Parameters
     const auto& cp = cpa(group, driver_idx);
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     /** if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -269,7 +263,7 @@ struct ContactLawDriverFunc {
       EXADEM_CU_ATOMIC_ADD(cell[field::fz][p], f.z);
 
       if (need_forces(driver.motion_type_)) {
-        EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+        EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
       }
     } else {
       item.reset();
@@ -282,8 +276,8 @@ struct ContactLawDriverFunc {
 /**
  * @brief Functor for applying contact law interactions with RShape drivers.
  */
-template <int interaction_type, ContactLawType ContactLaw, CohesiveLawType CohesiveLaw,
-          typename XFormT> /* def xform does nothing*/
+// XFormT is unused: the contact detection with drivers is disabled when the domain is deformed (nbh_polyhedron)
+template <int interaction_type, ContactLawType ContactLaw, CohesiveLawType CohesiveLaw, typename XFormT>
 struct ContactLawRShapeDriverFunc {
   XFormT xform;
   detect<interaction_type> detection;
@@ -348,10 +342,9 @@ struct ContactLawRShapeDriverFunc {
 
     // === Contact Force Parameters
     const auto& cp = cpa(group, driver_idx);
-    constexpr auto LawCombo = makeLawCombo(ContactLaw, CohesiveLaw);
 
     // === if cohesive force */
-    if constexpr (LawComboTraits<LawCombo>::cohesive) {
+    if constexpr (CohesiveLaw == CohesiveLawType::Cohesive) {
       contact = (contact || dn <= cp.dncut_);
     }
 
@@ -377,12 +370,18 @@ struct ContactLawRShapeDriverFunc {
         EXADEM_CU_ATOMIC_ADD(cell[field::fy][pi.p_], f.y);
         EXADEM_CU_ATOMIC_ADD(cell[field::fz][pi.p_], f.z);
         if (need_forces(driver.motion_type_)) {
-          EXADEM_CU_ATOMIC_ADD(driver.forces(), -f);
+          EXADEM_CU_ADD_AGGREGATED(driver.forces(), -f);
+        }
+        if (driver.need_moment()) {
+          EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                   compute_moments(contact_position, driver.position(), -f, -item[attr::moment]));
         }
       }
 
       //  j to i
       if constexpr (interaction_type <= 12 && interaction_type >= 11) {
+        // the friction is stored as seen by the particle, the contact law sees it from the driver
+        item[attr::friction] = -item[attr::friction];
         contact_force_core<ContactLaw, CohesiveLaw>(dn, n, dt, cp, meff, reff, item[attr::friction], contact_position,
                                                     driver.position(), driver.velocity(), f, item[attr::moment],
                                                     driver.angular_velocity(),  // particle j
@@ -397,7 +396,11 @@ struct ContactLawRShapeDriverFunc {
         EXADEM_CU_ATOMIC_ADD(cell[field::fz][pi.p_], -f.z);
         item[attr::friction] = -item[attr::friction];
         if (need_forces(driver.motion_type_)) {
-          EXADEM_CU_ATOMIC_ADD(driver.forces(), f);
+          EXADEM_CU_ADD_AGGREGATED(driver.forces(), f);
+        }
+        if (driver.need_moment()) {
+          EXADEM_CU_ADD_AGGREGATED(driver.moment(),
+                                   compute_moments(contact_position, driver.position(), f, item[attr::moment]));
         }
       }
     } else {

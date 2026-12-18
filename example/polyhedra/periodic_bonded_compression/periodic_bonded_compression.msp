@@ -1,0 +1,67 @@
+# Tri-periodic box compressed by an IMPOSED deformation (xform), containing 8 bonded clusters
+# (two half-spheres stuck together, as in fragmentation/two_fragments). The clusters never touch each other:
+# the inner bonds must stay intact while the box shrinks. This needs the affine velocity of the box
+# (xform_cell_vh) in the inner bond and contact laws; without it, the tangential springs integrate the
+# spurious relative velocity eps_dot * (rj - ri) and the bonds break (all 8 bonds break at step ~330 without
+# xform_cell_vh, none with it). Broken bonds are listed in PeriodicBondedCompressionDir/BrokenInterfaces.txt.
+
+includes:
+  - config_fragmentation.msp
+  - config_xform.msp
+
+io_tree:
+  - io_config:
+     dir_name: "PeriodicBondedCompressionDir"
+
+input_data:
+  - read_conf_rockable:
+     filename: bonded_spheres.txt
+     bounds_mode: DOMAIN
+  - density_from_shape:
+     density: 0.006
+  - inertia_from_shape
+  - set_velocity:
+     value: [0, 0, 0]
+  - multimat_contact_params:
+     default_config: { kn: 1e5, kt: 8e4, mu: 0.3, damp_rate: 0.87}
+  - inner_bond_params:
+     default_config: { kn: 1.e4, kt: 8.e3, damp_rate: 0.87, g: 2.e-5 }
+
+compute_force:
+  - contact_multimat_polyhedron
+  - inner_bond_polyhedron
+
+# isotropic compression of the periodic box: scale factor 1 -> 0.6 between t = 0 and t = 0.1, then hold
+xform_time_interpolate_byparts:
+  time_serie: [ 0.0, 0.1, 0.12 ]
+  xform_serie: [
+    [ [1.0, 0, 0], [0, 1.0, 0], [0, 0, 1.0] ],
+    [ [0.6, 0, 0], [0, 0.6, 0], [0, 0, 0.6] ],
+    [ [0.6, 0, 0], [0, 0.6, 0], [0, 0, 0.6] ] ]
+
+# xform_cell_vh: box velocity (dh/dt) computed from the imposed xform, used by the bond and contact laws
+compute_loop_prolog:
+  - xform_function
+  - xform_cell_vh
+  - nbh_dist
+
+init_prolog:
+  - deformation_xform:
+      defbox: { extension: [ 1.0 , 1.0 , 1.0 ] }
+
+domain:
+  cell_size: 4.0
+  periodic: [true, true, true]
+  grid_dims: [3, 3, 3]
+  bounds: [[0, 0, 0], [12, 12, 12]]
+  expandable: false
+
+global:
+  simulation_dump_frequency: -1
+  simulation_end_iteration: 120000
+  simulation_log_frequency: 1000
+  simulation_paraview_frequency: 5000
+  apply_particle_sticking: true
+  sticking_threshold: 1e-4
+  dump_broken_interface: true
+  rcut_inc: 0.05

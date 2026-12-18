@@ -63,7 +63,9 @@ class ClassifyInteractions : public OperatorNode {
     using namespace onika::cuda;
     constexpr int ntypes = InteractionTypeId::NTypes;
 
-    auto [cell_ptr, cell_size] = traversal_all->info();
+    auto [cell_ptr_sb, cell_size_sb] = traversal_all->info();
+    auto cell_ptr = cell_ptr_sb;
+    auto cell_size = cell_size_sb;
     if (!ic.has_value()) {
       ic->initialize();
     }
@@ -102,7 +104,7 @@ class ClassifyInteractions : public OperatorNode {
         for (size_t it = 0; it < n_interactions_in_cell; it++) {
           auto& item = data_ptr[it];
           const int typeID = item.type();
-          assert(typeID <= ntypes);
+          assert(typeID < ntypes);
           tmp[typeID].push_back(item);
           item.reset();
         }

@@ -120,10 +120,13 @@ UNIT_TEST(add_shape_copies) {
   CHECK_NEAR(shps[0]->get_vertex(6).x, 0.5, 1e-14);
 }
 
-UNIT_TEST(enable_obb_tree) {
+UNIT_TEST(build_missing_obb_trees) {
   shapes shps;
-  shps.enable_obb_tree();
+  shps.add_shape(make_cube("cube"));
+  CHECK(shps[0]->obbtree_.root == nullptr);
+  shps.build_missing_obb_trees();
   CHECK(shps.use_obb_tree());
+  CHECK(shps[0]->obbtree_.root != nullptr);
 }
 
 // ============================================================
@@ -190,6 +193,18 @@ UNIT_TEST(register_shapes_renames_duplicates) {
   CHECK(ptm["AX"] == 1);
   CHECK(ptm["B"] == 2);
   CHECK(shps[1]->name_ == "AX");
+}
+
+UNIT_TEST(register_shapes_renames_until_unique) {
+  ParticleTypeMap ptm;
+  shapes shps;
+  std::vector<shape> first = {make_cube("A"), make_cube("AX")};
+  exaDEM::register_shapes(ptm, shps, first);
+  std::vector<shape> second = {make_cube("A")};
+  exaDEM::register_shapes(ptm, shps, second);
+  CHECK(second[0].name_ == "AXX");  // "A" and "AX" are taken
+  CHECK(ptm.size() == 3);
+  CHECK(shps.size() == 3);
 }
 
 UNIT_TEST_MAIN()

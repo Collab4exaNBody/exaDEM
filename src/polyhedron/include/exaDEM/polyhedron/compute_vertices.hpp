@@ -20,7 +20,6 @@ under the License.
 #include <exanb/compute/compute_cell_particles.h>
 #include <onika/math/basic_types.h>
 
-#include <cassert>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
@@ -47,7 +46,7 @@ struct PolyhedraComputeVerticesFunctor<true> {
   }
 };
 
-// économiser les registres de xform
+// no xform member: saves registers when the domain is not deformed
 template <>
 struct PolyhedraComputeVerticesFunctor<false> {
   onika::cuda::span<shape> shps;

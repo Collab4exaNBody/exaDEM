@@ -23,8 +23,6 @@ under the License.
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
-#include <algorithm>
-#include <cmath>
 #include <exaDEM/barostat/cell_barostat.hpp>
 #include <exaDEM/color_log.hpp>
 

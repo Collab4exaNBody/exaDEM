@@ -32,7 +32,6 @@ under the License.
 #include <onika/scg/operator_slot.h>
 
 #include <cassert>
-#include <cub/cub.cuh>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/interaction_list_layout.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_cell_data.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_gpu_driver.hpp>

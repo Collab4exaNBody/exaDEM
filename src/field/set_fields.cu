@@ -170,26 +170,27 @@ class SetFields : public OperatorNode {
   static constexpr ComputeFields compute_fields{};
 
   ADD_SLOT(GridT, grid, INPUT_OUTPUT);
-  ADD_SLOT(std::vector<double>, density, INPUT, OPTIONAL,
+  // YAML-only lists, PRIVATE so that they are not exposed to the compute loop (onika: 128 input slots max)
+  ADD_SLOT(std::vector<double>, density, INPUT, PRIVATE,
            DocString{"List of density values. If not defined, density is 1"});
-  ADD_SLOT(std::vector<double>, radius, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<double>, radius, INPUT, PRIVATE,
            DocString{"List of radius values. If not defined, radius is 0.5 for "
                      "spheres, do not define it for polyhedra."});
-  ADD_SLOT(std::vector<double>, homothety, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<double>, homothety, INPUT, PRIVATE,
            DocString{"List of homothty values [only used by polyhedra]. If not "
                      "defined, homothety is 1."});
-  ADD_SLOT(std::vector<Vec3d>, velocity, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<Vec3d>, velocity, INPUT, PRIVATE,
            DocString{"List of velocity values. If not defined, velocity is [0,0,0]."});
-  ADD_SLOT(std::vector<double>, sigma_velocity, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<double>, sigma_velocity, INPUT, PRIVATE,
            DocString{"Standard deviation (sigma). If not defined, the normal "
                      "distribution is not applied."});
-  ADD_SLOT(std::vector<Vec3d>, angular_velocity, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<Vec3d>, angular_velocity, INPUT, PRIVATE,
            DocString{"List of angular velocity values. If not defined, angular "
                      "velocity is [0,0,0]."});
-  ADD_SLOT(std::vector<double>, sigma_angular_velocity, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<double>, sigma_angular_velocity, INPUT, PRIVATE,
            DocString{"Standard deviation (sigma). If not defined, the normal "
                      "distribution is not applied."});
-  ADD_SLOT(std::vector<Quaternion>, quaternion, INPUT, OPTIONAL,
+  ADD_SLOT(std::vector<Quaternion>, quaternion, INPUT, PRIVATE,
            DocString{"List of orientations. If not defined, quaternion is [w = 1,0,0,0]"});
   ADD_SLOT(std::vector<bool>, random_quaternion, INPUT, OPTIONAL,
            DocString{"Choice if the orientation is random or not. If not "
@@ -273,14 +274,14 @@ class SetFields : public OperatorNode {
     }
 
     const size_t n_types = type->size();
-    if (density.has_value()) check_size("density", *density, n_types);
-    if (radius.has_value()) check_size("radius", *radius, n_types);
-    if (homothety.has_value()) check_size("homothety", *homothety, n_types);
-    if (velocity.has_value()) check_size("velocity", *velocity, n_types);
-    if (sigma_velocity.has_value()) check_size("sigma_velocity", *sigma_velocity, n_types);
-    if (angular_velocity.has_value()) check_size("angular_velocity", *angular_velocity, n_types);
-    if (sigma_angular_velocity.has_value()) check_size("sigma_angular_velocity", *sigma_angular_velocity, n_types);
-    if (quaternion.has_value()) check_size("quaternion", *quaternion, n_types);
+    if (!density->empty()) check_size("density", *density, n_types);
+    if (!radius->empty()) check_size("radius", *radius, n_types);
+    if (!homothety->empty()) check_size("homothety", *homothety, n_types);
+    if (!velocity->empty()) check_size("velocity", *velocity, n_types);
+    if (!sigma_velocity->empty()) check_size("sigma_velocity", *sigma_velocity, n_types);
+    if (!angular_velocity->empty()) check_size("angular_velocity", *angular_velocity, n_types);
+    if (!sigma_angular_velocity->empty()) check_size("sigma_angular_velocity", *sigma_angular_velocity, n_types);
+    if (!quaternion->empty()) check_size("quaternion", *quaternion, n_types);
     if (random_quaternion.has_value()) check_size("random_quaternion", *random_quaternion, n_types);
     if (group.has_value()) check_size("group", *group, n_types);
   }
@@ -332,22 +333,22 @@ class SetFields : public OperatorNode {
 
       set_fields_detail::TypeInit& t = table[type_id];
       t.defined = true;
-      double d = density.has_value() ? (*density)[i] : 1.0;
-      if (homothety.has_value()) t.homothety = (*homothety)[i];
-      if (velocity.has_value()) t.velocity = (*velocity)[i];
-      if (sigma_velocity.has_value()) t.sigma_velocity = (*sigma_velocity)[i];
-      if (angular_velocity.has_value()) t.angular_velocity = (*angular_velocity)[i];
-      if (sigma_angular_velocity.has_value()) t.sigma_angular_velocity = (*sigma_angular_velocity)[i];
-      if (quaternion.has_value()) t.quaternion = (*quaternion)[i];
+      double d = !density->empty() ? (*density)[i] : 1.0;
+      if (!homothety->empty()) t.homothety = (*homothety)[i];
+      if (!velocity->empty()) t.velocity = (*velocity)[i];
+      if (!sigma_velocity->empty()) t.sigma_velocity = (*sigma_velocity)[i];
+      if (!angular_velocity->empty()) t.angular_velocity = (*angular_velocity)[i];
+      if (!sigma_angular_velocity->empty()) t.sigma_angular_velocity = (*sigma_angular_velocity)[i];
+      if (!quaternion->empty()) t.quaternion = (*quaternion)[i];
       if (random_quaternion.has_value()) t.random_quaternion = (*random_quaternion)[i];
       if (group.has_value()) t.group = (*group)[i];
 
       lout << "[>> " << type_name << " <<]" << std::endl;
       lout << "Velocity         = " << t.velocity;
-      if (sigma_velocity.has_value()) lout << ", standard deviation (sigma): " << t.sigma_velocity;
+      if (!sigma_velocity->empty()) lout << ", standard deviation (sigma): " << t.sigma_velocity;
       lout << std::endl;
       lout << "Angular velocity = " << t.angular_velocity;
-      if (sigma_angular_velocity.has_value()) lout << ", standard deviation (sigma): " << t.sigma_angular_velocity;
+      if (!sigma_angular_velocity->empty()) lout << ", standard deviation (sigma): " << t.sigma_angular_velocity;
       lout << std::endl;
       lout << "Density          = " << d << std::endl;
       lout << "Homothety        = " << t.homothety << std::endl;
@@ -367,7 +368,7 @@ class SetFields : public OperatorNode {
         const auto& shp = shps[type_id];
         t.mass = d * shp->compute_volume(t.homothety);
         t.inertia = t.mass * shp->compute_Im(t.homothety);
-        if (radius.has_value()) {
+        if (!radius->empty()) {
           color_log::warning(operator_name(),
                              "The radius slot is ignored when using polyhedra, "
                              "it is automaticly deducted from the shape file.");
@@ -375,7 +376,7 @@ class SetFields : public OperatorNode {
         t.radius = shp->compute_max_rcut();
         lout << "Radius (poly)    = " << t.radius << std::endl;
       } else {
-        if (!radius.has_value()) {
+        if (radius->empty()) {
           color_log::error(operator_name(), "You should define a radius: radius: \"[1.0]\"");
         }
         t.radius = (*radius)[i];

@@ -34,6 +34,8 @@ under the License.
 #include <exanb/compute/reduce_cell_particles.h>
 #include <mpi.h>
 
+#include <algorithm>
+
 // exaDEM
 #include <exaDEM/polyhedron/backup_dem.hpp>
 #include <exaDEM/shapes.hpp>
@@ -47,7 +49,8 @@ class VertexDisplacementOver : public OperatorNode {
       reduce_field_set{};
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
   ADD_SLOT(GridT, grid, INPUT, REQUIRED);
-  ADD_SLOT(double, threshold, INPUT, 0.0);
+  ADD_SLOT(double, threshold, INPUT, 0.0, DocString{"Half of the neighbor list skin (rcut_inc / 2), in lab space"});
+  ADD_SLOT(double, rcut_max, INPUT, REQUIRED, DocString{"Maximum center-to-center contact distance, in lab space"});
   ADD_SLOT(Domain, domain, INPUT);
   ADD_SLOT(bool, async, INPUT, false);
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
@@ -61,8 +64,10 @@ class VertexDisplacementOver : public OperatorNode {
   // -----------------------------------------------
   inline std::string documentation() const final {
     return R"EOF(
-        This operator computes the distance between each particle in grid input and it's backup position in backup_dem input.
-        sets result output to true if at least one particle has moved further than threshold.
+        This operator computes the non-affine displacement of each vertex since the backup_dem backup and sets result
+        to true if at least one vertex has moved further than threshold - 0.5 * ||F - I|| * (rcut_max + 2 * threshold),
+        F being the deformation gradient of the box since the backup. The box deformation is thus accounted for through
+        the neighbor distance rather than the absolute position, which makes the criterion independent of the box size.
 
         YAML example:
 
@@ -76,9 +81,10 @@ class VertexDisplacementOver : public OperatorNode {
     MPI_Comm comm = *mpi;
     shapes& shps = *shapes_collection;
 
-    // interest for auto here, is to be able to easily switch between single and double precision floats if needed.
-    const double max_dist = *threshold;
+    const double strain = box_strain_since_backup(backup_dem->xform_, domain->xform());
+    const double max_dist = std::max(0.0, *threshold - 0.5 * strain * (*rcut_max + 2.0 * (*threshold)));
     const double max_dist2 = max_dist * max_dist;
+    ldbg << "vertex_displ_over: box strain = " << strain << ", threshold = " << max_dist << std::endl;
 
     const ReduceCellParticlesOptions rcpo = traversal_real->get_reduce_cell_particles_options();
 
@@ -91,40 +97,27 @@ class VertexDisplacementOver : public OperatorNode {
     particle_displ_comm->m_async_request = false;
     particle_displ_comm->m_request_started = false;
 
-    if (*async) {
-      ldbg << "Async particle_displ_over => result set to false" << std::endl;
-      particle_displ_comm->m_async_request = true;
-      auto user_cb = onika::parallel::ParallelExecutionCallback{reduction_end_callback, &(*particle_displ_comm)};
-
+    auto reduce = [&](onika::parallel::ParallelExecutionCallback user_cb) {
       if (defbox) {
         ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
-      } else {  // defbox
+      } else {
         ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
       }
+    };
+
+    if (*async) {
+      ldbg << "Async particle_displ_over => result set to false" << std::endl;
+      particle_displ_comm->m_async_request = true;
+      reduce(onika::parallel::ParallelExecutionCallback{reduction_end_callback, &(*particle_displ_comm)});
       particle_displ_comm->start_mpi_async_request();
       *result = false;
-    } else {  // async
-      ldbg << "Nb part moved over " << max_dist << " (local) = " << particle_displ_comm->m_particles_over << std::endl;
+    } else {
       if (grid->number_of_cells() > 0) {
-        auto user_cb = onika::parallel::ParallelExecutionCallback{};
-        if (defbox) {
-          ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
-
-          reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
-                                parallel_execution_context(), user_cb, rcpo);
-        } else {  // defbox
-          ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, shps.view(),
-                                                            domain->xform()};
-
-          reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
-                                parallel_execution_context(), user_cb, rcpo);
-        }
+        reduce(onika::parallel::ParallelExecutionCallback{});
       }
       MPI_Allreduce(&(particle_displ_comm->m_particles_over), &(particle_displ_comm->m_all_particles_over), 1,
                     MPI_UNSIGNED_LONG_LONG, MPI_SUM, comm);

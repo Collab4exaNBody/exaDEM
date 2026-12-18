@@ -45,11 +45,6 @@ struct ForceToAccelDriverFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<ForceToAccelDriverFunc> {
-  static constexpr bool use_motion = true;
-};
-
 struct GatherForcesMomentDriverFunc {
   inline std::tuple<bool, Vec3d, Vec3d> operator()(Ball& arg, const Driver_params& motion) {
     if (is_compressive(arg.motion_type_) || is_force_motion(arg.motion_type_)) {
@@ -79,11 +74,6 @@ struct GatherForcesMomentDriverFunc {
   }
 };
 
-template <>
-struct ApplyDriverFunctorTraits<GatherForcesMomentDriverFunc> {
-  static constexpr bool use_motion = true;
-};
-
 struct SetForcesMomentDriverFunc {
   Vec3d forces_;
   Vec3d moment_;
@@ -106,7 +96,12 @@ class ForceToAccelDriverFunctor : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-          This operator updates driver centers using their velocities. Not that accelerations are not used.
+          This operator sums (MPI) the forces and moments of the drivers that need them, then converts them
+          into accelerations according to the driver motion types.
+
+          YAML example [no option]:
+
+            - force_to_accel_driver
         )EOF";
   }
 

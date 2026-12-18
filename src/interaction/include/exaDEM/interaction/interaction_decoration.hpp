@@ -112,28 +112,6 @@ struct LoadAtIndexFunctor {
   }
 };
 
-/// @brief Same as StoreAtIndexFunctor, but indexes via the container's own operator[] instead of
-/// vector_data(...): needed for a onika::cuda::span<T> (ClassifierContainer<IT>::View's `fm_`/`bk_`),
-/// whose operator[] is device-compatible directly (vector_data has no span overload).
-struct StoreAtIndexSpanFunctor {
-  size_t idx_;
-  template <typename VecT, typename ValueT>
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(VecT& vec, const ValueT& value) const {
-    auto* __restrict__ ptr = vec.data();
-    ptr[idx_] = value;
-  }
-};
-
-/// @brief Span-safe counterpart of LoadAtIndexFunctor (see StoreAtIndexSpanFunctor for why).
-struct LoadAtIndexSpanFunctor {
-  size_t idx_;
-  template <typename ValueT, typename VecT>
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(ValueT& value, VecT& vec) const {
-    auto* __restrict__ ptr = vec.data();
-    value = ptr[idx_];
-  }
-};
-
 /// @brief zip_apply_on_flat_tuple functor: `dst = make_span(src)`, used by
 /// ClassifierContainer<IT>::view() to build a span<T> tuple (ClassifierContainer<IT>::View's
 /// `fm_`/`bk_`) from a ClassifierContainer<IT>'s VectorT<T> tuple (same field list/order).

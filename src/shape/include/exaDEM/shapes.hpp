@@ -44,13 +44,24 @@ struct shapes {
   inline size_t size() const { return onika::cuda::vector_size(data_); }
 
   /// @return maximum number of vertices among all stored shapes
-  inline size_t max_number_of_vertices() { return max_nv_; }
+  inline size_t max_number_of_vertices() const { return max_nv_; }
 
   /// @return true if OBB tree acceleration is enabled
-  inline bool use_obb_tree() { return use_obb_tree_; }
+  inline bool use_obb_tree() const { return use_obb_tree_; }
 
-  /// Enable OBB tree acceleration
-  void enable_obb_tree() { use_obb_tree_ = true; }
+  /// Builds the OBB tree of the shapes that do not have one yet. Not in an OpenMP parallel region.
+  void build_missing_obb_trees(bool verbose = false) {
+    use_obb_tree_ = true;
+    for (size_t sid = 0; sid < size(); sid++) {
+      shape* shp = (*this)[sid];
+      if (shp->obbtree_.root == nullptr) {
+        shp->buildOBBtree();
+        if (verbose) {
+          onika::lout << "Build OBBTree for the shape " << shp->name_ << "." << std::endl;
+        }
+      }
+    }
+  }
 
   /**
    * @brief Access shape by index (const)
@@ -79,8 +90,7 @@ struct shapes {
    * @param name shape name
    * @return pointer to the shape, or nullptr if not found
    */
-  ONIKA_HOST_DEVICE_FUNC
-  inline shape* operator[](const std::string name) {
+  inline shape* operator[](const std::string& name) {
     for (auto& shp : this->data_) {
       if (shp.name_ == name) {
         return &shp;
@@ -93,20 +103,20 @@ struct shapes {
    * @brief Add a new shape (copy)
    * @param shp shape to add
    */
-  inline void add_shape(shape& shp) {
+  inline void add_shape(const shape& shp) {
     this->data_.push_back(shp);  // copy
     max_nv_ = std::max(max_nv_, shp.get_number_of_vertices());
   }
 
   /// @brief Add a new shape (by pointer)
-  inline void add_shape(shape* shp) { add_shape(*shp); }
+  inline void add_shape(const shape* shp) { add_shape(*shp); }
 
   /**
    * @brief Check if container already contains a shape with same name
    * @param shp shape to check
    * @return true if found, false otherwise
    */
-  inline bool contains(shape& shp) {
+  inline bool contains(const shape& shp) const {
     for (auto& s : data_) {
       if (shp.name_ == s.name_) {
         return true;
@@ -123,7 +133,7 @@ struct shapes {
  * @param shps  Reference to the shape container.
  * @param shp   shape to register.
  */
-inline void register_shape(exanb::ParticleTypeMap& ptm, shapes& shps, shape& shp) {
+inline void register_shape(exanb::ParticleTypeMap& ptm, shapes& shps, const shape& shp) {
   if (ptm.find(shp.name_) != ptm.end()) {
     color_log::error("register_shape", "This polyhedron name is already taken: " + shp.name_);
   }
@@ -141,7 +151,9 @@ inline void register_shape(exanb::ParticleTypeMap& ptm, shapes& shps, shape& shp
 inline void register_shapes(exanb::ParticleTypeMap& ptm, shapes& shps, std::vector<shape>& shp) {
   for (auto& s : shp) {
     if (ptm.find(s.name_) != ptm.end()) {
-      s.name_ = s.name_ + "X";
+      while (ptm.find(s.name_) != ptm.end()) {
+        s.name_ += "X";
+      }
       color_log::warning("register_shapes",
                          "This polyhedron name is already taken, exaDEM has renamed it to: " + s.name_);
     }

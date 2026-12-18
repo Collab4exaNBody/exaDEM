@@ -61,7 +61,7 @@ first_iteration:
 #  - force_to_accel
   - dt_critical
   - default_thermodynamic_state
-  - default_print_thermodynamic_state: { lb_flag: false , move_flag: false , print_header: true }
+  - default_print_thermodynamic_state: { print_header: true }
   - dump_data_paraview
   - next_time_step
 

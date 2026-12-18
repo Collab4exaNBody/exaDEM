@@ -16,11 +16,8 @@ KIND, either express or implied.  See the License for the
 specific language governing permissions and limitations
 under the License.
 */
-#include <chrono>
-#include <ctime>
 #include <mpi.h>
 #include <string>
-#include <numeric>
 
 #include <onika/math/basic_types_yaml.h>
 #include <onika/scg/operator.h>

@@ -29,31 +29,49 @@ under the License.
 #include <exaDEM/color_log.hpp>
 #include <exaDEM/drivers.hpp>
 #include <exaDEM/forcefield/hertz_parameters.hpp>
+#include <exaDEM/forcefield/multimat_input.hpp>
 #include <exaDEM/forcefield/multimat_parameters.hpp>
 
 namespace exaDEM {
 using namespace exanb;
 
 namespace hertz_cp_detail {
-/** Optional list of values: the value of the pair p, or the default value if the list is not defined. */
-inline double value_or(const std::vector<double>* list, size_t p, double default_value = 0.0) {
-  return list != nullptr ? (*list)[p] : default_value;
+/** Hertz parameters of the pair number p (estar excepted), from the lists of the operator `op`. */
+template <typename OpT>
+inline HertzParams make_pair_params(OpT& op, size_t p) {
+  using multimat_input::value_or;
+  HertzParams params;
+  params.kt_ = (*op.kt)[p];
+  params.kr_ = value_or(op.kr, p);
+  params.mu_ = (*op.mu)[p];
+  params.damp_rate_ = (*op.damprate)[p];
+  params.fc_ = value_or(op.fc, p);
+  params.dncut_ = value_or(op.dncut, p);
+  params.gamma_ = value_or(op.gamma, p);
+  return params;
 }
 
-/** Fills the parameters of the pair number p from the (optional) lists. */
-inline HertzParams make_pair_params(size_t p, const std::vector<double>& kt, const std::vector<double>* kr,
-                                    const std::vector<double>& mu, const std::vector<double>& damprate,
-                                    const std::vector<double>* fc, const std::vector<double>* dncut,
-                                    const std::vector<double>* gamma) {
-  HertzParams params;
-  params.kt_ = kt[p];
-  params.kr_ = value_or(kr, p);
-  params.mu_ = mu[p];
-  params.damp_rate_ = damprate[p];
-  params.fc_ = (fc != nullptr && dncut != nullptr) ? (*fc)[p] : 0.0;
-  params.dncut_ = (fc != nullptr && dncut != nullptr) ? (*dncut)[p] : 0.0;
-  params.gamma_ = value_or(gamma, p);
-  return params;
+/** Stops if the lists of parameters do not match the n pairs. */
+template <typename OpT>
+inline void check_lists(OpT& op, size_t n, const std::string& operator_name) {
+  using namespace multimat_input;
+  check_required(op.kt, n, "kt", operator_name);
+  check_required(op.mu, n, "mu", operator_name);
+  check_required(op.damprate, n, "damprate", operator_name);
+  check_size(op.kr, n, "kr", operator_name);
+  check_size(op.gamma, n, "gamma", operator_name);
+  check_size(op.fc, n, "fc", operator_name);
+  check_size(op.dncut, n, "dncut", operator_name);
+}
+
+/** Stops if a material (Young modulus, Poisson ratio) is not physical. */
+inline void check_materials(const std::vector<double>& young, const std::vector<double>& poisson,
+                            const std::string& operator_name) {
+  for (size_t i = 0; i < young.size(); i++) {
+    if (young[i] <= 0.0 || poisson[i] <= -1.0 || poisson[i] > 0.5) {
+      color_log::error(operator_name, "material " + std::to_string(i) + ": young must be > 0 and poisson in ]-1, 0.5].");
+    }
+  }
 }
 }  // namespace hertz_cp_detail
 
@@ -115,42 +133,17 @@ class MultiMatHertzContactParams : public OperatorNode {
   inline void execute() final {
     MultiMatParamsT<HertzParams>& cp = *multimat_hertz_cp;
 
-    if (group1.has_value() && group2.has_value()) {
-      auto& groups_1 = *group1;
-      auto& groups_2 = *group2;
+    if (group1.has_value() != group2.has_value()) {
+      color_log::error(operator_name(), "group1 and group2 must be defined together.");
+    }
+    if (group1.has_value()) {
+      const auto& groups_1 = *group1;
+      const auto& groups_2 = *group2;
       const size_t number_of_pairs = groups_1.size();
+      multimat_input::check_size(group2, number_of_pairs, "group2", operator_name());
+      hertz_cp_detail::check_lists(*this, number_of_pairs, operator_name());
 
-      auto check_lengths_match = [number_of_pairs, this]<typename Vec>(Vec& list, std::string cp_field_name) {
-        if (number_of_pairs != list.size()) {
-          color_log::error(
-              this->operator_name(),
-              "The length of the field \"" + cp_field_name +
-                  "\" does not match the size of the other fields. group1.size() = " + std::to_string(number_of_pairs) +
-                  ", while " + cp_field_name + ".size() = " + std::to_string(list.size()) + ".");
-        }
-      };
-      if (!kt.has_value() || !mu.has_value() || !damprate.has_value()) {
-        color_log::error(operator_name(), "kt, mu and damprate are required with group1 and group2.");
-      }
-      check_lengths_match(groups_2, "group2");
-      check_lengths_match(*kt, "kt");
-      check_lengths_match(*mu, "mu");
-      check_lengths_match(*damprate, "damprate");
-      if (kr.has_value()) check_lengths_match(*kr, "kr");
-      if (fc.has_value() != dncut.has_value()) {
-        color_log::error(operator_name(), "fc and dncut must be defined together.");
-      }
-      if (fc.has_value()) {
-        check_lengths_match(*fc, "fc");
-        check_lengths_match(*dncut, "dncut");
-      }
-      if (gamma.has_value()) check_lengths_match(*gamma, "gamma");
-
-      // Compute number of groups as max(group1, group2) + 1
-      uint32_t max_group = 0;
-      for (auto g : groups_1) max_group = std::max(max_group, g);
-      for (auto g : groups_2) max_group = std::max(max_group, g);
-      const uint32_t n_groups_from_fields = max_group + 1;
+      const uint32_t n_groups_from_fields = multimat_input::number_of_groups(groups_1, groups_2);
       const uint32_t n_groups_upstream = *n_groups;
       *n_groups = std::max(n_groups_upstream, n_groups_from_fields);
 
@@ -162,17 +155,10 @@ class MultiMatHertzContactParams : public OperatorNode {
                              "). A default_config must be defined to cover the remaining group pairs.");
       }
 
-      if (default_config.has_value()) {
-        cp.setup_multimat(static_cast<int>(*n_groups), *default_config);
-      } else {
-        cp.setup_multimat(static_cast<int>(*n_groups));
-      }
-
+      cp.setup_multimat(static_cast<int>(*n_groups), default_config.has_value() ? *default_config : HertzParams{});
       for (size_t p = 0; p < number_of_pairs; p++) {
-        HertzParams params = hertz_cp_detail::make_pair_params(
-            p, *kt, kr.has_value() ? &*kr : nullptr, *mu, *damprate, fc.has_value() ? &*fc : nullptr,
-            dncut.has_value() ? &*dncut : nullptr, gamma.has_value() ? &*gamma : nullptr);
-        cp.register_multimat(static_cast<int>(groups_1[p]), static_cast<int>(groups_2[p]), params);
+        cp.register_multimat(static_cast<int>(groups_1[p]), static_cast<int>(groups_2[p]),
+                             hertz_cp_detail::make_pair_params(*this, p));
       }
     } else if (default_config.has_value()) {
       cp.setup_multimat(static_cast<int>(*n_groups), *default_config);
@@ -192,6 +178,7 @@ class MultiMatHertzContactParams : public OperatorNode {
                              "), but young.size() = " + std::to_string(young->size()) +
                              " and poisson.size() = " + std::to_string(poisson->size()) + ".");
       }
+      hertz_cp_detail::check_materials(*young, *poisson, operator_name());
       // The material of a group is kept in the parameters of the pair (group, group)
       for (int g1 = 0; g1 < n; g1++) {
         for (int g2 = 0; g2 < n; g2++) {
@@ -210,6 +197,11 @@ class MultiMatHertzContactParams : public OperatorNode {
       cp.display(true, false);
     }
   }
+
+  template <typename OpT>
+  friend HertzParams hertz_cp_detail::make_pair_params(OpT&, size_t);
+  template <typename OpT>
+  friend void hertz_cp_detail::check_lists(OpT&, size_t, const std::string&);
 };
 
 /**
@@ -267,75 +259,20 @@ class DriversHertzContactParams : public OperatorNode {
   inline void execute() final {
     MultiMatParamsT<HertzParams>& cp = *multimat_hertz_cp;
 
-    // We use the same data map to for drivers
-    ParticleTypeMap driver_map;
     Drivers& drvs = *drivers;
-
-    /** Build the driver map */
-    for (int i = 0; i < int(drvs.get_size()); i++) {
-      auto driver_type = drvs.type(i);
-      std::string driver_name;
-      if (driver_type == DRIVER_TYPE::RSHAPE) {
-        RShapeDriver& D = drvs.get_typed_driver<RShapeDriver>(i);
-        driver_name = D.shp_.name_;
-      } else {
-        driver_name = print(driver_type) + "_" + std::to_string(i);
-      }
-      driver_map[driver_name] = i;
-    }
-
-    HertzParams default_params;
-    if (default_config.has_value()) default_params = *default_config;
-    cp.setup_drivers(driver_map, default_params);
+    cp.setup_drivers(multimat_input::make_driver_map(drvs),
+                     default_config.has_value() ? *default_config : HertzParams{});
 
     if (group.has_value()) { /** not default config */
-      auto& particle_groups = *group;
+      const auto& particle_groups = *group;
       const size_t number_of_pairs = particle_groups.size();
-
-      auto check_lengths_match = [number_of_pairs, this]<typename Vec>(Vec& list, std::string cp_field_name) {
-        if (number_of_pairs != list.size()) {
-          color_log::error(
-              this->operator_name(),
-              "The length of the field \"" + cp_field_name +
-                  "\" does not match the size of the other fields. group.size() = " + std::to_string(number_of_pairs) +
-                  ", while " + cp_field_name + ".size() = " + std::to_string(list.size()) + ".");
-        }
-      };
-      if (!driver_id.has_value() || !kt.has_value() || !mu.has_value() || !damprate.has_value()) {
-        color_log::error(operator_name(), "driver_id, kt, mu and damprate are required with group.");
-      }
-      auto& drv_id = *driver_id;
-      check_lengths_match(drv_id, "driver_id");
-      check_lengths_match(*kt, "kt");
-      check_lengths_match(*mu, "mu");
-      check_lengths_match(*damprate, "damprate");
-      if (kr.has_value()) check_lengths_match(*kr, "kr");
-      if (fc.has_value() != dncut.has_value()) {
-        color_log::error(operator_name(), "fc and dncut must be defined together.");
-      }
-      if (fc.has_value()) {
-        check_lengths_match(*fc, "fc");
-        check_lengths_match(*dncut, "dncut");
-      }
-      if (gamma.has_value()) check_lengths_match(*gamma, "gamma");
-
-      /** Check input driver indexes */
-      for (auto did : drv_id) {
-        if (did >= int(drvs.get_size())) {
-          color_log::error(operator_name(),
-                           "driver id: " + std::to_string(did) +
-                               " is out of range of the driver list: " + std::to_string(drvs.get_size()));
-        }
-        if (drvs.type(did) == DRIVER_TYPE::UNDEFINED) {
-          color_log::error(operator_name(), "The driver type is undefined for id: " + std::to_string(did));
-        }
-      }
+      multimat_input::check_required(driver_id, number_of_pairs, "driver_id", operator_name());
+      hertz_cp_detail::check_lists(*this, number_of_pairs, operator_name());
+      multimat_input::check_driver_ids(*driver_id, drvs, operator_name());
 
       for (size_t p = 0; p < number_of_pairs; p++) {
-        HertzParams params = hertz_cp_detail::make_pair_params(
-            p, *kt, kr.has_value() ? &*kr : nullptr, *mu, *damprate, fc.has_value() ? &*fc : nullptr,
-            dncut.has_value() ? &*dncut : nullptr, gamma.has_value() ? &*gamma : nullptr);
-        cp.register_driver(static_cast<int>(particle_groups[p]), drv_id[p], params);
+        cp.register_driver(static_cast<int>(particle_groups[p]), (*driver_id)[p],
+                           hertz_cp_detail::make_pair_params(*this, p));
       }
     }
 
@@ -350,6 +287,7 @@ class DriversHertzContactParams : public OperatorNode {
         color_log::error(operator_name(), "driver_young and driver_poisson must have one value per driver (" +
                                               std::to_string(nd) + " drivers).");
       }
+      hertz_cp_detail::check_materials(*driver_young, *driver_poisson, operator_name());
       for (int g = 0; g < ng; g++) {
         // The material of a group is kept in the parameters of the pair (group, group)
         const HertzParams& group_material = cp.multimat_cp_[cp.get_idx_multimat(g, g)];
@@ -374,6 +312,11 @@ class DriversHertzContactParams : public OperatorNode {
       cp.display(false, true);
     }
   }
+
+  template <typename OpT>
+  friend HertzParams hertz_cp_detail::make_pair_params(OpT&, size_t);
+  template <typename OpT>
+  friend void hertz_cp_detail::check_lists(OpT&, size_t, const std::string&);
 };
 
 // === register factories ===

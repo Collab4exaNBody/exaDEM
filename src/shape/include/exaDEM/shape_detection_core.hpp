@@ -18,548 +18,262 @@ under the License.
 */
 #pragma once
 
-#include <math.h>
 #include <onika/math/basic_types.h>
 #include <onika/math/basic_types_operators.h>
-#include <onika/oarray.h>
 
+#include <cmath>
 #include <exaDEM/normalize.hpp>
 #include <exaDEM/shape.hpp>
-#include <exaDEM/shape_prepro.hpp>
 #include <exaDEM/type/contact.hpp>
 #include <exaDEM/basic_type.hpp>
 
 namespace exaDEM {
 
 /**
+ * @brief Vertices of a shape placed at position p, with homothety h and orientation q.
+ * Can be used everywhere a vertex array (vertices[i]) is expected.
+ */
+struct TransformedVertices {
+  const shape* shp;
+  Vec3d p;
+  double h;
+  Quaternion q;
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d operator[](int i) const { return shp->get_vertex(i, p, h, q); }
+};
+
+/********************/
+/* Vertex - Vertex  */
+/********************/
+
+/**
  * @brief Filters vertex-vertex interactions based on a specified Verlet radius.
- * @param rVerlet The Verlet radius used for filtering interactions.
- * @param vi The position of the first vertex.
- * @param ri The radius of the first vertex.
- * @param vj The position of the second vertex.
- * @param rj The radius of the second vertex.
  * @return True if the distance between the vertices is less than or equal to
  * the Verlet radius + shape radii, false otherwise.
  */
 ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_vertex(const double rVerlet, const Vec3d& vi, double ri,
                                                         const Vec3d& vj, double rj) {
-  // sphero-polyhedron
-  double R = ri + rj + rVerlet;
-
-  // === compute distance
+  const double R = ri + rj + rVerlet;
   const Vec3d dist = vi - vj;
-
-  const double d2 = dot(dist, dist);
-  return d2 <= R * R;
+  return dot(dist, dist) <= R * R;
 }
 
-// This function returns : if there is a contact, interpenetration value, normal
-// vector, and the contact position
+// Returns: if there is a contact, interpenetration value, normal vector, and the contact position
 ONIKA_HOST_DEVICE_FUNC inline contact detection_vertex_vertex_core(const Vec3d& pi, double ri, const Vec3d& pj,
                                                                    double rj) {
-  // sphero-polyhedron
-  double R = ri + rj;
-
-  // === compute distance
   const Vec3d dist = pi - pj;
-
-  // === compute norm
   const double dist_norm = norm(dist);
-
-  // === inv norm
-  const double inv_dist_norm = 1.0 / dist_norm;
-
-  // === compute overlap in dn
-  const double dn = dist_norm - R;
-
-  // === normal vector
-  const Vec3d n = dist * inv_dist_norm;
-
-  // === compute contact position
+  const double dn = dist_norm - (ri + rj);
+  const Vec3d n = dist / dist_norm;
   const Vec3d contact_position = pi - n * (ri + 0.5 * dn);
-
   return {dn < 0, dn, n, contact_position};
+}
+
+/*****************/
+/* Vertex - Edge */
+/*****************/
+
+/**
+ * @brief Projection of vi on the line (vf, vs).
+ * @param r Output: abscissa of the projection, 0 at vf and 1 at vs.
+ * @return Vector from the projection to vi.
+ */
+ONIKA_HOST_DEVICE_FUNC inline Vec3d vertex_edge_distance(const Vec3d& vi, const Vec3d& vf, const Vec3d& vs, double& r) {
+  const Vec3d distfs = vs - vf;
+  const Vec3d distfi = vi - vf;
+  r = dot(distfs, distfi) / dot(distfs, distfs);
+  return distfi - distfs * r;
 }
 
 ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_edge_core(const double rVerlet, const Vec3d& vi, const double ri,
                                                            const Vec3d& vf, const Vec3d& vs, const double rj) {
-  // === compute distances
-  const Vec3d distfs = vs - vf;
-  const Vec3d distfi = vi - vf;
-  double r = (dot(distfs, distfi)) / (dot(distfs, distfs));
+  double r;
+  const Vec3d dist = vertex_edge_distance(vi, vf, vs, r);
   if (r < -rVerlet || r > 1.0 + rVerlet) {
     return false;
   }
-
-  // === compute minimal distance between the vertex and the edge
-  Vec3d dist = distfi - distfs * r;
-
-  // === r max
   const double Rmax = ri + rj + rVerlet;
-
-  return (dot(dist, dist) < (Rmax * Rmax));
+  return dot(dist, dist) < Rmax * Rmax;
 }
 
 /**
- * @brief Detects vertex-edge interactions and computes contact information.
- *
- * This function detects vertex-edge interactions and computes contact
- * information. It takes the position and radius of a vertex 'vi' and the
- * endpoints 'vf' and 'vs' of an edge.
- *
- * @param vi The position of the vertex (belong to polyhedron i).
- * @param ri The radius of the polyhedron i.
- * @param vf The position of the first endpoint of the edge (polyhedron j).
- * @param vs The position of the second endpoint of the edge (polyhedron j).
- * @param rj The radius of the polyhedron j.
- *
- * @return A tuple containing:
- *         - A boolean indicating if there is a contact.
- *         - The interpenetration value if there is a contact.
- *         - The normal vector of the contact.
- *         - The contact position.
+ * @brief Detects the contact between a vertex vi (radius ri) and an edge [vf, vs] (radius rj).
+ * @return contact (is_contact, dn, normal from the edge to the vertex, contact position).
  */
 ONIKA_HOST_DEVICE_FUNC inline contact detection_vertex_edge_core(const Vec3d& vi, const double ri, const Vec3d& vf,
                                                                  const Vec3d& vs, const double rj) {
-  // === compute distances
-  const Vec3d distfs = vs - vf;
-  const Vec3d distfi = vi - vf;
-  double r = (dot(distfs, distfi)) / (dot(distfs, distfs));
-  if (r <= 0 || r >= 1.0) return contact();
-
-  // === compute normal direction
-  Vec3d n = distfi - distfs * r;
-
-  // === compute overlap in dn
+  double r;
+  Vec3d n = vertex_edge_distance(vi, vf, vs, r);
+  if (r <= 0 || r >= 1.0) {
+    return contact();
+  }
   const double dn = norm(n) - (ri + rj);
-
   if (dn > 0) {
     return contact();
-  } else {
-    // compute normal vector
-    _normalize(n);
-
-    // === compute contact position
-    const Vec3d contact_position = vi - n * (ri + 0.5 * dn);
-
-    return {true, dn, n, contact_position};
   }
+  _normalize(n);
+  const Vec3d contact_position = vi - n * (ri + 0.5 * dn);
+  return {true, dn, n, contact_position};
 }
 
-ONIKA_HOST_DEVICE_FUNC
-inline contact detection_vertex_face(const Vec3d& pi, const double radius, const Vec3d& pj, const double hj,
-                                     const int j, const shape* shpj, const Quaternion& oj) {
-  double ri = radius;
-  double rj = shpj->minkowski(hj);
+/*****************/
+/* Vertex - Face */
+/*****************/
 
-  // === compute vertices
-  const Vec3d vi = pi;
-  auto [data, nf] = shpj->get_face(j);
+struct VertexFaceProjection {
+  bool inside;  ///< true if the projection of the vertex lies in the face
+  double dist;  ///< distance from the vertex to the face plane (>= 0)
+  Vec3d n;      ///< face normal, oriented toward the vertex
+};
+
+/**
+ * @brief Projects the vertex vi on the plane of the face (data, nf) and tests if the projection lies in the face.
+ * @param vertices Vertices of the face shape (vertices[k] returns the position of the vertex k).
+ * @param max_dist The inside test is skipped (inside = false) if the vertex is farther than max_dist from the plane.
+ */
+template <typename VertexArray>
+ONIKA_HOST_DEVICE_FUNC inline VertexFaceProjection project_vertex_on_face(const Vec3d& vi, const VertexArray& vertices,
+                                                                          const int* data, const int nf,
+                                                                          const double max_dist) {
   assert(nf >= 3);
-  Vec3d va = shpj->get_vertex(data[0], pj, hj, oj);
-  Vec3d vb = shpj->get_vertex(data[1], pj, hj, oj);
-  const Vec3d vc = shpj->get_vertex(data[nf - 1], pj, hj, oj);
-
-  const Vec3d v = vi - va;
+  const Vec3d va = vertices[data[0]];
+  const Vec3d vb = vertices[data[1]];
+  const Vec3d vc = vertices[data[nf - 1]];
   Vec3d v1 = vb - va;
-  Vec3d v2 = vc - va;
   _normalize(v1);
-
-  // === compute normal vector
-  Vec3d n = cross(v1, v2);
+  Vec3d n = cross(v1, vc - va);
   _normalize(n);
 
-  // === eliminate possibility
-  double dist = dot(n, v);
-
+  double dist = dot(n, vi - va);
   if (dist < 0) {
     n = n * (-1);
     dist = -dist;
   }
-
-  if (dist > (ri + rj)) {
-    return contact();
+  if (dist > max_dist) {
+    return {false, dist, n};
   }
 
+  // Point in polygon (crossing number) in the plane frame (v1, v2)
+  // @see http://alienryderflex.com/polygon/
   const Vec3d P = vi - n * dist;
-
-  int ODD = 0;
-  v2 = cross(n, v1);
-  double ori1 = dot(P, v1);
-  double ori2 = dot(P, v2);
-  double pa1, pa2;
-  double pb1, pb2;
-  int iva, ivb;
-  for (iva = 0; iva < nf; ++iva) {
-    ivb = iva + 1;
-    if (ivb == nf) ivb = 0;
-    va = shpj->get_vertex(data[iva], pj, hj, oj);
-    vb = shpj->get_vertex(data[ivb], pj, hj, oj);
-    pa1 = dot(va, v1);
-    pb1 = dot(vb, v1);
-    pa2 = dot(va, v2);
-    pb2 = dot(vb, v2);
-
-    // @see http://local.wasp.uwa.edu.au/~pbourke/geometry/insidepoly/
-    // @see http://alienryderflex.com/polygon/
+  const Vec3d v2 = cross(n, v1);
+  const double ori1 = dot(P, v1);
+  const double ori2 = dot(P, v2);
+  bool odd = false;
+  double pa1 = dot(vc, v1);  // previous vertex: the last one
+  double pa2 = dot(vc, v2);
+  for (int k = 0; k < nf; ++k) {
+    const Vec3d vk = (k == 0) ? va : ((k == 1) ? vb : Vec3d(vertices[data[k]]));
+    const double pb1 = dot(vk, v1);
+    const double pb2 = dot(vk, v2);
     if ((pa2 < ori2 && pb2 >= ori2) || (pb2 < ori2 && pa2 >= ori2)) {
       if (pa1 + (ori2 - pa2) / (pb2 - pa2) * (pb1 - pa1) < ori1) {
-        ODD = 1 - ODD;
+        odd = !odd;
       }
     }
+    pa1 = pb1;
+    pa2 = pb2;
   }
-
-  // === compute overlap in dn
-  const double dn = dist - (ri + rj);
-
-  // === compute contact position
-  const Vec3d contact_position = vi - n * (ri + 0.5 * dn);
-
-  return {ODD == 1, dn, n, contact_position};
+  return {odd, dist, n};
 }
 
-ONIKA_HOST_DEVICE_FUNC inline contact detection_vertex_face(const Vec3d& pi, const double hi, const int i,
-                                                            const shape* shpi, const Quaternion& oi, const Vec3d& pj,
-                                                            const double hj, const int j, const shape* shpj,
-                                                            const Quaternion& oj) {
-  double ri = shpi->minkowski(hi);
-  const Vec3d vi = shpi->get_vertex(i, pi, hi, oi);
-  return detection_vertex_face(vi, ri, pj, hj, j, shpj, oj);
-}
 /**
- * @brief Detects vertex-face interactions and computes contact information.
- * @param vai The array of vertices of polyhedron i.
- * @param i The index of the vertex.
- * @param shpi The shape associated with polyhedron i.
- * @param vaj The array of vertices of polyhedron j.
- * @param j The index of the face.
- * @param shpj The shape associated with polyhedron j.
- *
- * @return A tuple containing:
- *         - A boolean indicating if there is a contact.
- *         - The penetration depth if there is a contact.
- *         - The normal vector of the contact.
- *         - The contact position.
+ * @brief Filters vertex-face interactions.
+ * @param vi Vertex position, ri its radius.
+ * @param vaj Vertices of the shape j, hj its homothety, j the face index.
  */
 template <typename VertexType>
-ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_face(const double rVerlet, const Vec3d& vi, const double& ri,
+ONIKA_HOST_DEVICE_FUNC inline bool filter_vertex_face(const double rVerlet, const Vec3d& vi, const double ri,
                                                       const VertexType& vaj, const double hj, const int j,
                                                       const shape* shpj) {
-  double rj = shpj->minkowski(hj);
-  // === compute vertices
   auto [data, nf] = shpj->get_face(j);
-  assert(nf >= 3);
-  const Vec3d& va = vaj[data[0]];
-  const Vec3d& vb = vaj[data[1]];
-  const Vec3d& vc = vaj[data[nf - 1]];
-  const Vec3d v = vi - va;
-  Vec3d v1 = vb - va;
-  Vec3d v2 = vc - va;
-  _normalize(v1);
-
-  // === compute normal vector
-  Vec3d n = cross(v1, v2);
-  _normalize(n);
-
-  // === eliminate possibility
-  double dist = dot(n, v);
-
-  if (dist < 0) {
-    n = n * (-1);
-    dist = -dist;
-  }
-
-  if (dist > (ri + rj + rVerlet)) {
-    return false;
-  }
-
-  const Vec3d P = vi - n * dist;
-
-  int ODD = 0;
-  v2 = cross(n, v1);
-  double ori1 = dot(P, v1);
-  double ori2 = dot(P, v2);
-  double pa1, pa2;
-  double pb1, pb2;
-  int iva, ivb;
-  for (iva = 0; iva < nf; ++iva) {
-    ivb = iva + 1;
-    if (ivb == nf) ivb = 0;
-    const Vec3d& _va = vaj[data[iva]];
-    const Vec3d& _vb = vaj[data[ivb]];
-    pa1 = dot(_va, v1);
-    pb1 = dot(_vb, v1);
-    pa2 = dot(_va, v2);
-    pb2 = dot(_vb, v2);
-
-    // @see http://local.wasp.uwa.edu.au/~pbourke/geometry/insidepoly/
-    // @see http://alienryderflex.com/polygon/
-    if ((pa2 < ori2 && pb2 >= ori2) || (pb2 < ori2 && pa2 >= ori2)) {
-      if (pa1 + (ori2 - pa2) / (pb2 - pa2) * (pb1 - pa1) < ori1) {
-        ODD = 1 - ODD;
-      }
-    }
-  }
-
-  if (ODD == 1) {
-    return true;
-  }
-  return false;
-}
-
-ONIKA_HOST_DEVICE_FUNC
-inline bool filter_vertex_face_core(const double rVerlet, const Vec3d& pi, const double hi, const int i,
-                                    const shape* shpi, const Quaternion& oi, const Vec3d& pj, const double hj,
-                                    const int j, const shape* shpj, const Quaternion& oj) {
-  double ri = shpi->minkowski(hi);
-  double rj = shpj->minkowski(hj);
-
-  const Vec3d vi = shpi->get_vertex(i, pi, hi, oi);
-
-  // === compute vertices
-  auto [data, nf] = shpj->get_face(j);
-  assert(nf >= 3);
-  const Vec3d& va = shpj->get_vertex(data[0], pj, hj, oj);
-  const Vec3d& vb = shpj->get_vertex(data[1], pj, hj, oj);
-  const Vec3d& vc = shpj->get_vertex(data[nf - 1], pj, hj, oj);
-  const Vec3d v = vi - va;
-  Vec3d v1 = vb - va;
-  Vec3d v2 = vc - va;
-  _normalize(v1);
-
-  // === compute normal vector
-  Vec3d n = cross(v1, v2);
-  _normalize(n);
-
-  // === eliminate possibility
-  double dist = dot(n, v);
-
-  if (dist < 0) {
-    n = n * (-1);
-    dist = -dist;
-  }
-
-  if (dist > (ri + rj + rVerlet)) {
-    return false;
-  }
-
-  const Vec3d P = vi - n * dist;
-
-  int ODD = 0;
-  v2 = cross(n, v1);
-  double ori1 = dot(P, v1);
-  double ori2 = dot(P, v2);
-  double pa1, pa2;
-  double pb1, pb2;
-  int iva, ivb;
-  for (iva = 0; iva < nf; ++iva) {
-    ivb = iva + 1;
-    if (ivb == nf) {
-      ivb = 0;
-    }
-    const Vec3d& _va = shpj->get_vertex(data[iva], pj, hj, oj);
-    const Vec3d& _vb = shpj->get_vertex(data[ivb], pj, hj, oj);
-    pa1 = dot(_va, v1);
-    pb1 = dot(_vb, v1);
-    pa2 = dot(_va, v2);
-    pb2 = dot(_vb, v2);
-
-    // @see http://local.wasp.uwa.edu.au/~pbourke/geometry/insidepoly/
-    // @see http://alienryderflex.com/polygon/
-    if ((pa2 < ori2 && pb2 >= ori2) || (pb2 < ori2 && pa2 >= ori2)) {
-      if (pa1 + (ori2 - pa2) / (pb2 - pa2) * (pb1 - pa1) < ori1) {
-        ODD = 1 - ODD;
-      }
-    }
-  }
-
-  if (ODD == 1) {
-    return true;
-  }
-  return false;
+  return project_vertex_on_face(vi, vaj, data, nf, ri + shpj->minkowski(hj) + rVerlet).inside;
 }
 
 /**
  * @brief Detects vertex-face interactions and computes contact information.
- * @param vai The array of vertices of polyhedron i.
- * @param ri minkowski radiusThe index of the vertex.
- * @param vaj The array of vertices of polyhedron j.
- * @param j The index of the face.
- * @param shpj The shape associated with polyhedron j.
- *
- * @return A tuple containing:
- *         - A boolean indicating if there is a contact.
- *         - The penetration depth if there is a contact.
- *         - The normal vector of the contact.
- *         - The contact position.
+ * @param vi Vertex position, ri its radius.
+ * @param vaj Vertices of the shape j, hj its homothety, j the face index.
+ * @return contact (is_contact, dn, normal from the face to the vertex, contact position).
  */
 template <typename VertexType>
 ONIKA_HOST_DEVICE_FUNC inline contact detection_vertex_face_core(const Vec3d& vi, const double ri,
                                                                  const VertexType& vaj, const double hj, const int j,
                                                                  const shape* shpj) {
-  double rj = shpj->minkowski(hj);
-
-  // === compute vertices
+  const double R = ri + shpj->minkowski(hj);
   auto [data, nf] = shpj->get_face(j);
-  assert(nf >= 3);
-  const Vec3d& va = vaj[data[0]];
-  const Vec3d& vb = vaj[data[1]];
-  const Vec3d& vc = vaj[data[nf - 1]];
-  const Vec3d v = vi - va;
-  Vec3d v1 = vb - va;
-  Vec3d v2 = vc - va;
-  _normalize(v1);
-  //      v2 = _normalize(v2);
-
-  // === compute normal vector
-  Vec3d n = cross(v1, v2);
-  _normalize(n);
-
-  // === eliminate possibility
-  double dist = dot(n, v);
-
-  if (dist < 0) {
-    n = n * (-1);
-    dist = -dist;
-  }
-
-  if (dist > (ri + rj)) {
+  const VertexFaceProjection proj = project_vertex_on_face(vi, vaj, data, nf, R);
+  if (proj.dist > R) {
     return contact();
   }
+  const double dn = proj.dist - R;
+  const Vec3d contact_position = vi - proj.n * (ri + 0.5 * dn);
+  return {proj.inside, dn, proj.n, contact_position};
+}
 
-  const Vec3d P = vi - n * dist;
+/***************/
+/* Edge - Edge */
+/***************/
 
-  int ODD = 0;
-  v2 = cross(n, v1);
-  double ori1 = dot(P, v1);
-  double ori2 = dot(P, v2);
-  double pa1, pa2;
-  double pb1, pb2;
-  int iva, ivb;
-  for (iva = 0; iva < nf; ++iva) {
-    ivb = iva + 1;
-    if (ivb == nf) ivb = 0;
-    const Vec3d& _va = vaj[data[iva]];
-    const Vec3d& _vb = vaj[data[ivb]];
-    pa1 = dot(_va, v1);
-    pb1 = dot(_vb, v1);
-    pa2 = dot(_va, v2);
-    pb2 = dot(_vb, v2);
-
-    // @see http://local.wasp.uwa.edu.au/~pbourke/geometry/insidepoly/
-    // @see http://alienryderflex.com/polygon/
-    if ((pa2 < ori2 && pb2 >= ori2) || (pb2 < ori2 && pa2 >= ori2)) {
-      if (pa1 + (ori2 - pa2) / (pb2 - pa2) * (pb1 - pa1) < ori1) {
-        ODD = 1 - ODD;
-      }
-    }
+/**
+ * @brief Closest points of the edges [vfi, vsi] and [vfj, vsj].
+ * @return false if the edges are parallel or if the closest points are not strictly inside both edges.
+ */
+ONIKA_HOST_DEVICE_FUNC inline bool edge_edge_closest_points(const Vec3d& vfi, const Vec3d& vsi, const Vec3d& vfj,
+                                                            const Vec3d& vsj, Vec3d& pi, Vec3d& pj) {
+  constexpr double epsilon = 1.0e-12;
+  const Vec3d Ei = vsi - vfi;
+  const Vec3d Ej = vsj - vfj;
+  const Vec3d v = vfi - vfj;
+  const double c = dot(Ei, Ei);
+  const double d = dot(Ej, Ej);
+  const double e = dot(Ei, Ej);
+  double f = (c * d) - (e * e);
+  if (fabs(f) <= epsilon) {
+    return false;
   }
-
-  // === compute overlap in dn
-  const double dn = dist - (ri + rj);
-
-  // === compute contact position
-  const Vec3d contact_position = vi - n * (ri + 0.5 * dn);
-
-  return {ODD == 1, dn, n, contact_position};
+  f = 1.0 / f;
+  const double a = dot(Ei, v);
+  const double b = dot(Ej, v);
+  const double s = (e * b - a * d) * f;  // for edge i
+  const double t = (c * b - e * a) * f;  // for edge j
+  if (s <= 0.0 || s >= 1.0 || t <= 0.0 || t >= 1.0) {
+    return false;
+  }
+  pi = vfi + Ei * s;
+  pj = vfj + Ej * t;
+  return true;
 }
 
 ONIKA_HOST_DEVICE_FUNC inline bool filter_edge_edge_core(const double rVerlet, const Vec3d& vfi, const Vec3d& vsi,
                                                          const double ri, const Vec3d& vfj, const Vec3d& vsj,
                                                          const double rj) {
-#define _EPSILON_VALUE_ 1.0e-12
-  const double R = ri + rj + rVerlet;
-
-  const Vec3d Ei = vsi - vfi;
-  const Vec3d Ej = vsj - vfj;
-  const Vec3d v = vfi - vfj;
-
-  const double c = dot(Ei, Ei);
-  const double d = dot(Ej, Ej);
-  const double e = dot(Ei, Ej);
-  double f = (c * d) - (e * e);
-  double s, t;
-  if (fabs(f) > _EPSILON_VALUE_) {
-    f = 1.0 / f;
-    const double a = dot(Ei, v);
-    const double b = dot(Ej, v);
-    s = (e * b - a * d) * f;  // for edge i
-    t = (c * b - e * a) * f;  // for edge j
-    if (s <= 0.0 || s >= 1.0 || t <= 0.0 || t >= 1.0) {
-      return false;
-    }
-
-    Vec3d pi = vfi + Ei * s;
-    Vec3d pj = vfj + Ej * t;
-
-    Vec3d n = pi - pj;  // from j to i
-
-    // === compute overlap in dn
-    return (dot(n, n) <= (R * R));
+  Vec3d pi, pj;
+  if (!edge_edge_closest_points(vfi, vsi, vfj, vsj, pi, pj)) {
+    return false;
   }
-  return false;
-#undef _EPSILON_VALUE_
+  const double R = ri + rj + rVerlet;
+  const Vec3d n = pi - pj;
+  return dot(n, n) <= R * R;
 }
 
 /**
  * @brief Detects edge-edge interactions and computes contact information.
- * @param vfi The position vector of the first endpoint of edge i.
- * @param vsi The position vector of the second endpoint of edge i.
- * @param ri The radius of polyhedron i.
- * @param vfj The position vector of the first endpoint of edge j.
- * @param vsj The position vector of the second endpoint of edge j.
- * @param rj The radius of polyhedron j.
- * @return A tuple containing:
- *         - A boolean indicating if there is a contact.
- *         - The penetration depth if there is a contact.
- *         - The normal vector of the contact.
- *         - The contact position.
+ * @return contact (is_contact, dn, normal from j to i, contact position).
  */
 ONIKA_HOST_DEVICE_FUNC
 inline contact detection_edge_edge_core(const Vec3d& vfi, const Vec3d& vsi, const double ri, const Vec3d& vfj,
                                         const Vec3d& vsj, const double rj) {
-#define _EPSILON_VALUE_ 1.0e-12
-  const double R = ri + rj;
-
-  const Vec3d Ei = vsi - vfi;
-  const Vec3d Ej = vsj - vfj;
-  const Vec3d v = vfi - vfj;
-
-  const double c = dot(Ei, Ei);
-  const double d = dot(Ej, Ej);
-  const double e = dot(Ei, Ej);
-  double f = (c * d) - (e * e);
-  double s, t;
-  if (fabs(f) > _EPSILON_VALUE_) {
-    f = 1.0 / f;
-    const double a = dot(Ei, v);
-    const double b = dot(Ej, v);
-    s = (e * b - a * d) * f;  // for edge i
-    t = (c * b - e * a) * f;  // for edge j
-    if (s <= 0.0 || s >= 1.0 || t <= 0.0 || t >= 1.0) {
-      return contact();
-    }
-
-    Vec3d pi = vfi + Ei * s;
-    Vec3d pj = vfj + Ej * t;
-
-    Vec3d n = pi - pj;  // from j to i
-
-    // === compute overlap in dn
-    const double dn = norm(n) - R;
-
-    if (dn > 0) {
-      return contact();
-    } else {
-      // === compute normal vector
-      _normalize(n);
-
-      // === compute contact position
-      const Vec3d contact_position = pi - n * (ri + 0.5 * dn);
-      return {dn <= 0, dn, n, contact_position};
-    }
+  Vec3d pi, pj;
+  if (!edge_edge_closest_points(vfi, vsi, vfj, vsj, pi, pj)) {
+    return contact();
   }
-  return contact();
-#undef _EPSILON_VALUE_
+  Vec3d n = pi - pj;  // from j to i
+  const double dn = norm(n) - (ri + rj);
+  if (dn > 0) {
+    return contact();
+  }
+  _normalize(n);
+  const Vec3d contact_position = pi - n * (ri + 0.5 * dn);
+  return {true, dn, n, contact_position};
 }
 }  // namespace exaDEM

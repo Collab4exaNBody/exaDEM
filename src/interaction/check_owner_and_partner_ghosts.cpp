@@ -39,60 +39,49 @@ class CheckOwnerPartnerGhosts : public OperatorNode {
 
  public:
   inline std::string documentation() const final {
-    return R"EOF( This operator displays DEM simulation data for a given frequency.)EOF";
+    return R"EOF(
+        This operator displays, for each interaction type, the number of OwnerGhost and PartnerGhost interactions
+        (summed over all MPI processes). Both numbers should be equal.
+
+        YAML example [no option]:
+
+          - check_owner_partner_ghosts
+       )EOF";
   }
 
   inline void execute() final {
     auto& cells = ges->m_data;
 
-    // v vertex, e edge, f face, c cylinder, s surface, b ball, S rShape driver, sp
-    // sticked particles
-    int partners[14];
-    int owners[14];
-
-    for (int i = 0; i < 14; i++) {
-      partners[i] = 0;
-      owners[i] = 0;
-    }
-
+    constexpr int N = InteractionTypeId::NTypes;
+    // val[type]: OwnerGhost, val[N + type]: PartnerGhost
+    std::vector<int> val(2 * N, 0);
     for (size_t i = 0; i < cells.size(); i++) {
       for (auto& item : cells[i].m_data) {
         int type = item.type();
-        if (item.pair_.ghost_ == InteractionPair::PartnerGhost) {
-          partners[type] += 1;
-        } else if (item.pair_.ghost_ == InteractionPair::OwnerGhost) {
-          owners[type] += 1;
+        if (item.pair_.ghost_ == InteractionPair::OwnerGhost) {
+          val[type] += 1;
+        } else if (item.pair_.ghost_ == InteractionPair::PartnerGhost) {
+          val[N + type] += 1;
         }
       }
     }
 
-    std::vector<int> val;
-    val.resize(14 * 2);
-    for (int i = 0; i < 14; i++) {
-      val[i] = owners[i];
-      val[14 + i] = partners[i];
-    }
-
     int rank;
     MPI_Comm_rank(*mpi, &rank);
-
-    if (rank == 0) {
-      MPI_Reduce(MPI_IN_PLACE, val.data(), val.size(), MPI_INT, MPI_SUM, 0, *mpi);
-    } else {
-      MPI_Reduce(val.data(), val.data(), val.size(), MPI_INT, MPI_SUM, 0, *mpi);
-    }
+    MPI_Reduce(rank == 0 ? MPI_IN_PLACE : val.data(), val.data(), val.size(), MPI_INT, MPI_SUM, 0, *mpi);
 
     std::vector<std::string> names = {
         "* Vertex - Vertex           = ", "* Vertex - Edge             = ", "* Vertex - Face             = ",
         "* Edge   - Edge             = ", "* Vertex - Cylinder         = ", "* Vertex - Surface          = ",
         "* Vertex - Ball             = ", "* Vertex - Vertex (Driver)  = ", "* Vertex - Edge (Driver)    = ",
         "* Vertex - Face (Driver)    = ", "* Edge   - Edge (Driver)    = ", "* Edge (Driver) - Vertex    = ",
-        "* Face (Driver) - Vertex    = ", "* Vertice - Vertex (Stick)  = "};
+        "* Face (Driver) - Vertex    = ", "* Inner Bond               = "};
 
     lout << "=====================================================" << std::endl;
     lout << "* Ghost type of interaction = owner / partner / error" << std::endl;
-    for (int i = 0; i < 14; i++) {
-      lout << names[i] << val[i] << " / " << val[14 + i] << " / " << val[i] - val[14 + i] << std::endl;
+    static_assert(N == 14, "update the names");
+    for (int i = 0; i < N; i++) {
+      lout << names[i] << val[i] << " / " << val[N + i] << " / " << val[i] - val[N + i] << std::endl;
     }
     lout << "=====================================================" << std::endl;
   }

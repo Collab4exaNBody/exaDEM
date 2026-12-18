@@ -26,9 +26,6 @@ under the License.
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
-#include <chrono>
-#include <ctime>
-#include <numeric>
 #include <string>
 // #include "ustamp/vector_utils.h"
 #include <exanb/core/check_particles_inside_cell.h>

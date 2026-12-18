@@ -30,7 +30,6 @@ trigger_move_particles:
 ################### AMR ############################
 rebuild_amr:
   sub_grid_density: 6.5
-  amr_z_curve: false
   enforced_ordering: 1
 ####################################################
 
@@ -68,8 +67,7 @@ compute_all_vertices:
 ghost_full_update:
   - ghost_comm_scheme:
      mpi_tag: 220192
-  - ghost_update_all:
-     mpi_tag: 141092
+  - ghost_update_all
   - update_traversals
   - compute_all_vertices
 

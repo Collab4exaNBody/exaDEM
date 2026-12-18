@@ -42,9 +42,8 @@ struct DEMBackupNode : public OperatorNode {
     const ssize_t gl = grid->ghost_layers();
     auto& bd = *backup_dem;
 
-    const bool defbox = !domain->xform_is_identity();
-    Mat3d xform = domain->xform();
     setup_dem_backup(bd, cells, dims);
+    bd.xform_ = domain->xform();
 
     double* data = bd.data_.data();
     uint32_t* idxs = bd.index_map_.data();
@@ -64,16 +63,9 @@ struct DEMBackupNode : public OperatorNode {
 #pragma omp simd
         for (size_t j = 0; j < n_particles; j++) {
           const size_t p = j * DEMBackupData::components;
-          if (defbox) {
-            Vec3d r = xform * Vec3d{rx[j], ry[j], rz[j]};
-            rb[p] = r.x;
-            rb[p + 1] = r.y;
-            rb[p + 2] = r.z;
-          } else {
-            rb[p] = rx[j];
-            rb[p + 1] = ry[j];
-            rb[p + 2] = rz[j];
-          }
+          rb[p] = rx[j];
+          rb[p + 1] = ry[j];
+          rb[p + 2] = rz[j];
           rb[p + 3] = orient[j].w;
           rb[p + 4] = orient[j].x;
           rb[p + 5] = orient[j].y;

@@ -25,6 +25,7 @@ under the License.
 
 #include <exaDEM/drivers.hpp>
 #include <exaDEM/shape.hpp>
+#include <exaDEM/shape_reader.hpp>
 #include <exaDEM/stl_mesh_to_driver.hpp>
 
 namespace exaDEM {
@@ -99,9 +100,7 @@ class RegisterRShapeDriver : public OperatorNode {
       output_name.erase(it_stl, old_extension_stl.length());
       shp = build_shape(reader, output_name);
     } else if (is_shp) {
-      // not optimized
-      bool big_shape = true;
-      shp = read_shp(output_name, big_shape);
+      shp = read_shp(output_name);
       if (shp.compute_Im() != Vec3d{0, 0, 0}) {
         if (state->mass_ < 1e100) {  // mass defined by the user (see RShapeDriverFields::mass_)
           color_log::warning(operator_name(), "Override inertia using shape I/m");
@@ -139,8 +138,7 @@ class RegisterRShapeDriver : public OperatorNode {
     }
 
     shp.set_radius(*minkowski);
-    // shp.increase_obb(*rcut_inc);
-    shp.increase_obb(shp.minkowski());
+    shp.finalize();  // OBBs and face areas with the final geometry and radius
 
     exaDEM::RShapeDriver driver = {*state, params->input_motion_type_};
     driver.shp_ = shp;

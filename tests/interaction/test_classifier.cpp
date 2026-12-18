@@ -22,6 +22,7 @@ under the License.
 
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/classifier/classifier_dispatcher.hpp>
+#include <exaDEM/interface/interface.hpp>
 
 #include "unit_test.hpp"
 
@@ -556,6 +557,47 @@ UNIT_TEST(dispatcher_selects_the_right_view) {
   view.update(0, item);
   CHECK_VEC3_NEAR(c.get_data<InteractionType::ParticleDriver>(InteractionTypeId::VertexBall)[0][attr::friction],
                   (Vec3d{99, 1, 2}), tol);
+}
+
+// Interfaces: contiguous bonds of the same (id_i, id_j) pair, PartnerGhost ones kept apart.
+UNIT_TEST(build_interfaces_groups_contiguous_pairs) {
+  auto bond = [](uint64_t id_i, uint64_t id_j, uint8_t ghost) {
+    InnerBondInteraction I;
+    I.pair_ = make_pair(InteractionTypeId::InnerBondId, 0);
+    I.pair_.pi_.id_ = id_i;
+    I.pair_.pj_.id_ = id_j;
+    I.pair_.swap_ = 0;
+    I.pair_.ghost_ = ghost;
+    PlaceholderInteraction p;
+    p = I;
+    return p;
+  };
+  constexpr uint8_t N = InteractionPair::NotGhost, P = InteractionPair::PartnerGhost;
+  // One bond per vertex of the bonded face: 3 | 4 | 3 (partner) | 3
+  std::vector<PlaceholderInteraction> v;
+  auto add = [&](uint64_t id_i, uint64_t id_j, uint8_t ghost, int n) {
+    for (int k = 0; k < n; k++) v.push_back(bond(id_i, id_j, ghost));
+  };
+  add(1, 2, N, 3);
+  add(1, 3, N, 4);
+  add(4, 5, P, 3);
+  add(6, 7, N, 3);
+  ContainerIB c;
+  c.type_ = InteractionTypeId::InnerBondId;
+  c.insert(v, InteractionTypeId::InnerBondId);
+  std::vector<exaDEM::Interface> owned, partner;
+  exaDEM::build_interfaces(c, owned, partner);
+  CHECK(owned.size() == 3);
+  CHECK(partner.size() == 1);
+  if (owned.size() == 3 && partner.size() == 1) {
+    const size_t expected[3][2] = {{0, 3}, {3, 4}, {10, 3}};
+    for (int k = 0; k < 3; k++) {
+      CHECK(owned[k].loc_ == expected[k][0]);
+      CHECK(owned[k].size_ == expected[k][1]);
+    }
+    CHECK(partner[0].loc_ == 7);
+    CHECK(partner[0].size_ == 3);
+  }
 }
 
 UNIT_TEST_MAIN()

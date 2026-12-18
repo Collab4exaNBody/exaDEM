@@ -21,7 +21,6 @@
 #include <exanb/core/grid_particle_field_accessor.h>
 #include <exanb/core/parallel_grid_algorithm.h>
 #include <onika/cuda/cuda.h>
-#include <onika/cuda/cuda_error.h>
 #include <onika/cuda/device_storage.h>
 #include <onika/parallel/block_parallel_for.h>
 #include <onika/parallel/parallel_execution_context.h>
@@ -33,7 +32,7 @@
 // mini macro here
 #if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
 
-__host__ __device__ double atomicMin_double(double* address, double val) {
+__host__ __device__ inline double atomicMin_double(double* address, double val) {
   unsigned long long int* address_as_ull = (unsigned long long int*)address;
   unsigned long long int old = *address_as_ull, assumed;
   do {
@@ -199,7 +198,6 @@ static inline onika::parallel::ParallelExecutionWrapper reduce_data(onika::paral
                                                                     typename ClassifierContainer<IT>::View& data,
                                                                     Func& func, uint64_t size, ResultT& result) {
   using namespace onika::parallel;
-  // #     if defined(__CUDA_ARCH__) || defined(__HIP_DEVICE_COMPILE__)
 #ifdef ONIKA_CUDA_VERSION
   onika::parallel::ParallelForOptions opts;
   opts.omp_scheduling = OMP_SCHED_STATIC;
@@ -207,7 +205,7 @@ static inline onika::parallel::ParallelExecutionWrapper reduce_data(onika::paral
   return parallel_for(size, kernel, exec_ctx, opts);
 #else
   // should be generic, later
-  int n_act_interaction(0), n_tot_interaction(0);
+  unsigned long long n_act_interaction = 0, n_tot_interaction = 0;
   double min_dn = 0;
 #pragma omp parallel for reduction(+ : n_act_interaction, n_tot_interaction) reduction(min : min_dn)
   for (uint64_t i = 0; i < size; i++) {
@@ -226,7 +224,7 @@ static inline onika::parallel::ParallelExecutionWrapper reduce_data(onika::paral
   result.n_tot_interaction_ = n_tot_interaction;
   result.min_dn_ = min_dn;
 
-  // useless but it avoid bugs, TODO LATER
+  // empty launch, only to return a ParallelExecutionWrapper
   onika::parallel::ParallelForOptions opts;
   opts.omp_scheduling = OMP_SCHED_STATIC;
   ReduceTFunctor<IT, Func, ResultT> kernel = {data, func, &result};
@@ -246,7 +244,6 @@ struct ParallelForFunctorTraits<exaDEM::itools::IOSimInteractionFunctor> {
 template <exaDEM::InteractionType IT, class FuncT, class ResultT>
 struct ParallelForFunctorTraits<exaDEM::itools::ReduceTFunctor<IT, FuncT, ResultT>> {
   static inline constexpr bool CudaCompatible = ParallelForFunctorTraits<FuncT>::CudaCompatible;
-  ;
   static inline constexpr bool RequiresBlockSynchronousCall =
       ParallelForFunctorTraits<FuncT>::RequiresBlockSynchronousCall;
 };

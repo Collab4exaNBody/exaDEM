@@ -63,8 +63,35 @@ struct InterfaceManager {
   /** @brief Get the size of the interface manager
    * @return The size of the interface manager.
    */
-  size_t size() { return data_.size(); }
+  size_t size() const { return data_.size(); }
 };
+
+/** @brief Groups contiguous InnerBond interactions sharing the same particle pair (and ghost status) into
+ * interfaces. PartnerGhost interfaces go to `partner`, the others to `owned`. */
+template <typename OwnedT, typename PartnerT>
+inline void build_interfaces(ClassifierContainer<InteractionType::InnerBond>& interactions, OwnedT& owned,
+                             PartnerT& partner) {
+  const size_t n_interactions = interactions.size();
+  auto is_partner = [&interactions](size_t a) { return interactions[attr::ghost][a] == InteractionPair::PartnerGhost; };
+  auto same_interface = [&](size_t a, size_t b) {
+    return interactions[attr::id_i][a] == interactions[attr::id_i][b] &&
+           interactions[attr::id_j][a] == interactions[attr::id_j][b] && is_partner(a) == is_partner(b);
+  };
+  size_t loc = 0;
+  while (loc < n_interactions) {
+    size_t n = 1;
+    while (loc + n < n_interactions && same_interface(loc, loc + n)) {
+      n++;
+    }
+    Interface interface = {loc, n};
+    if (is_partner(loc)) {
+      partner.push_back(interface);
+    } else {
+      owned.push_back(interface);
+    }
+    loc += n;
+  }
+}
 
 /** @brief Every broken OwnerGhost interface must update exactly one PartnerGhost copy (summed over all ranks).
  * Collective call. */

@@ -48,7 +48,6 @@ ONIKA_HOST_DEVICE_FUNC
 inline double normal_force(const double kn, const double damp, const double dn, const double vn) {
   const double fne = -kn * dn;   // elastic contact
   const double fnv = damp * vn;  // viscous damping
-  // return fnv + fne;
   return (fnv + fne > 0) ? fnv + fne : 0;
 }
 
@@ -98,17 +97,6 @@ inline double compute_effective_mass(const double mi, const double mj) {
 ONIKA_HOST_DEVICE_FUNC
 inline double compute_effective_radius(const double ri, const double rj) {
   const double ret = (ri * rj) / (ri + rj);
-  return ret;
-}
-
-//
-ONIKA_HOST_DEVICE_FUNC
-inline double compute_normal_force_value_with_cohesive_force(const double kn, const double fc, const double damp,
-                                                             const double dn, const double vn) {
-  const double fne = -kn * dn;   // elastic contact
-  const double fnv = damp * vn;  // viscous damping
-  const double fn = fnv + fne - fc;
-  const double ret = fn < (-fc) ? -fc : fn;
   return ret;
 }
 

@@ -18,7 +18,6 @@ under the License.
 */
 #pragma once
 
-#include <cassert>
 #include <exanb/extra_storage/extra_storage_info.hpp>
 
 namespace exaDEM {

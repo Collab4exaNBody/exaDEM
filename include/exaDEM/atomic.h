@@ -40,6 +40,31 @@ inline void atomic_add(Vec3d& val, const Vec3d& add) {
 }
 
 /**
+ * @brief atomic_add where, on CUDA, the lanes of a warp adding to the same address first sum their values,
+ * then a single lane does the atomic add. Use it when many threads add to few addresses (e.g. drivers).
+ */
+ONIKA_HOST_DEVICE_FUNC
+inline void atomic_add_aggregated(Vec3d& val, const Vec3d& add) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 700
+  const unsigned int peers = __match_any_sync(__activemask(), reinterpret_cast<unsigned long long>(&val));
+  Vec3d sum = {0, 0, 0};
+  for (unsigned int m = peers; m != 0; m &= m - 1) {
+    const int src = __ffs(m) - 1;
+    sum.x += __shfl_sync(peers, add.x, src);
+    sum.y += __shfl_sync(peers, add.y, src);
+    sum.z += __shfl_sync(peers, add.z, src);
+  }
+  unsigned int lane;
+  asm("mov.u32 %0, %%laneid;" : "=r"(lane));
+  if (lane == static_cast<unsigned int>(__ffs(peers) - 1)) {
+    atomic_add(val, sum);
+  }
+#else
+  atomic_add(val, add);
+#endif
+}
+
+/**
  * @brief Atomically sets val to max(val, a) for doubles (thread safe on CPU and GPU).
  * CUDA/HIP have no native atomicMax for double, so a compare-and-swap loop is used on the device.
  */
@@ -90,3 +115,5 @@ static inline void mat3d_atomic_add_block_contribution(Mat3d& dst, const Mat3d& 
 
 /// Atomic add for double and Vec3d values (mirrors ONIKA_CU_ATOMIC_ADD).
 #define EXADEM_CU_ATOMIC_ADD(x, a) ::exaDEM::atomic_add((x), (a))
+/// Atomic add of a Vec3d aggregated over the warp lanes targeting the same address (see atomic_add_aggregated).
+#define EXADEM_CU_ADD_AGGREGATED(x, a) ::exaDEM::atomic_add_aggregated((x), (a))

@@ -32,6 +32,9 @@ under the License.
 #include <numeric>
 #include <vector>
 
+namespace exaDEM {
+using namespace exanb;
+
 struct BrokenInterfaceDetails {
   exanb::Vec3d pos;        /// center of the owner particle
   exanb::Quaternion quat;  /// orientation of the owner particle
@@ -43,8 +46,6 @@ struct BrokenInterfaceDetails {
   int fid;                 /// face ID, the number/list of vertices is derived from the shape's face definition
 };
 
-namespace exaDEM {
-using namespace exanb;
 template <typename GridT, class = AssertGridHasFields<GridT>>
 class StoreBrokenInterfaceOp : public OperatorNode {
   // attributes processed during computation
@@ -52,7 +53,7 @@ class StoreBrokenInterfaceOp : public OperatorNode {
   ADD_SLOT(MPI_Comm, mpi, INPUT, MPI_COMM_WORLD);
   ADD_SLOT(long, timestep, INPUT, REQUIRED, DocString{"Time iteration number"});
   ADD_SLOT(Classifier, ic, INPUT_OUTPUT, DocString{"Interaction lists classified according to their types"});
-  ADD_SLOT(InterfaceManager, im, INPUT_OUTPUT, DocString{""});
+  ADD_SLOT(InterfaceManager, im, INPUT_OUTPUT, DocString{"Interfaces built from the InnerBond interactions"});
   ADD_SLOT(shapes, shapes_collection, INPUT, REQUIRED, DocString{"Collection of shapes"});
   ADD_SLOT(std::string, dir_name, INPUT, REQUIRED, DocString{"Main output directory."});
   ADD_SLOT(std::string, BrokenInterfacesFile, INPUT, "BrokenInterfaces.txt",
@@ -61,11 +62,12 @@ class StoreBrokenInterfaceOp : public OperatorNode {
  public:
   inline std::string documentation() const final {
     return R"EOF(
-        This operator stores
+        This operator appends the broken interfaces (iteration, particle ids and face vertices) to
+        dir_name/BrokenInterfacesFile. Records are gathered on the MPI rank 0.
 
         YAML example [no option]:
 
-          - 
+          - store_broken_interface
       )EOF";
   }
 
@@ -78,7 +80,7 @@ class StoreBrokenInterfaceOp : public OperatorNode {
 
     std::vector<BrokenInterfaceDetails> data;
 
-    // No copy from GPU if the data has not been touuch by the GPU
+    // No copy from GPU if the data has not been touched by the GPU
 #pragma omp parallel
     {
       std::vector<int> vertices;
@@ -145,8 +147,8 @@ class StoreBrokenInterfaceOp : public OperatorNode {
 
     // === Write the gathered records to the output file (rank 0 only) ===
     std::string full_path = (*dir_name) + "/" + (*BrokenInterfacesFile);
-    lout << "Write " << all_data << " interface in " << full_path << std::endl;
     if (rank == mpi_root && all_data > 0) {
+      lout << "Write " << all_data << " broken interfaces in " << full_path << std::endl;
       std::filesystem::create_directory(*dir_name);
       const bool write_header = !std::filesystem::exists(full_path);
       std::ofstream file(full_path, std::ios::app);

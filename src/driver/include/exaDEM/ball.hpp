@@ -91,13 +91,14 @@ struct Ball {
   BallFields fields_;
   MotionType motion_type_;
 
-  Ball(BallFields& bp, MotionType& mt) : fields_(bp), motion_type_(mt) {}
+  constexpr DRIVER_TYPE get_type() const { return DRIVER_TYPE::BALL; }
 
-  /**
-   * @brief Get the type of the driver (in this case, BALL).
-   * @return The type of the driver.
-   */
-  constexpr DRIVER_TYPE get_type() { return DRIVER_TYPE::BALL; }
+  /** @brief Field accessors. */
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
+  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Print information about the ball.
@@ -124,44 +125,30 @@ struct Ball {
   }
 
   /**
-   * @brief Write ball data into a stream.
+   * @brief Write the ball state as a YAML flow map.
    */
-  void dump_op(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - register_ball:" << std::endl;
-    stream << "     id: " << id << std::endl;
-    stream << "     state: { radius: " << fields_.radius_;
+  void dump_state(std::stringstream& stream) const {
+    stream << "{ radius: " << fields_.radius_;
     stream << ", center: [" << fields_.center_ << "]";
     stream << ", vel: [" << fields_.vel_ << "]";
     stream << ", vrot: [" << fields_.vrot_ << "]";
     if (is_compressive(motion_type_)) {
-      stream << ",rv: " << fields_.rv_;
+      stream << ", rv: " << fields_.rv_;
     }
     if (is_force_motion(motion_type_)) {
-      stream << ",mass: " << fields_.mass_;
+      stream << ", mass: " << fields_.mass_;
     }
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream);
+    stream << " }";
   }
 
-  /**
-   * @brief Write ball data into a stream, in the plain drivers: storage format (see
-   * dump_drivers/read_drivers), as opposed to dump_op()'s register_ball: operator form.
-   */
-  void dump_data(const Driver_params& motion, int id, std::stringstream& stream) {
-    stream << "  - type: BALL" << std::endl;
-    stream << "    id: " << id << std::endl;
-    stream << "    state: { radius: " << fields_.radius_;
-    stream << ", center: [" << fields_.center_ << "]";
-    stream << ", vel: [" << fields_.vel_ << "]";
-    stream << ", vrot: [" << fields_.vrot_ << "]";
-    if (is_compressive(motion_type_)) {
-      stream << ",rv: " << fields_.rv_;
-    }
-    if (is_force_motion(motion_type_)) {
-      stream << ",mass: " << fields_.mass_;
-    }
-    stream << "}" << std::endl;
-    motion.dump_driver_params(motion_type_, stream, 4);
+  /** @brief Write the ball as a register_ball operator (see write_op_drivers). */
+  void dump_op(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "register_ball:", 5, motion, id, stream);
+  }
+
+  /** @brief Write the ball in the drivers: storage format (see dump_drivers/read_drivers). */
+  void dump_data(const Driver_params& motion, int id, std::stringstream& stream) const {
+    dump_driver(*this, "type: BALL", 4, motion, id, stream);
   }
 
   /**
@@ -177,8 +164,9 @@ struct Ball {
       color_log::error("Ball::initialize", "Invalid Motion.");
     } else if (fields_.mass_ <= 0.0) {
       color_log::error("Ball::initialize", "Please, define a positive mass.");
+    } else if (fields_.radius_ <= 0.0) {
+      color_log::error("Ball::initialize", "Please, define a positive radius.");
     }
-    assert(fields_.radius_ > 0);
   }
 
   /**
@@ -199,20 +187,6 @@ struct Ball {
       fields_.acc_ = {0, 0, 0};
     }
   }
-
-  /**
-   * @brief Field accessors for position, velocity, forces, and rotation.
-   */
-  // Position getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& position() { return fields_.center_; }
-  // Linear velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& velocity() { return fields_.vel_; }
-  // Accumulated forces getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& forces() { return fields_.forces_; }
-  // Accumulated moment (torque) getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& moment() { return fields_.mom_; }
-  // Angular velocity getter
-  ONIKA_HOST_DEVICE_FUNC inline Vec3d& angular_velocity() { return fields_.vrot_; }
 
   /**
    * @brief Update ball kinematics (position, velocity, radius).
@@ -242,7 +216,7 @@ struct Ball {
    */
   inline void push_f_v(const Driver_params& motion, const double dt) {
     if (is_force_motion(motion_type_)) {
-      fields_.vel_ = fields_.acc_ * dt;
+      fields_.vel_ += fields_.acc_ * dt;
     }
 
     if (motion_type_ == LINEAR_MOTION) {
@@ -359,14 +333,3 @@ struct DriverProperty<Ball> {
   static constexpr bool use_quaternion = false;
 };
 }  // namespace exaDEM
-
-namespace onika {
-namespace memory {
-
-template <>
-struct MemoryUsage<exaDEM::Ball> {
-  static inline size_t memory_bytes(const exaDEM::Ball& obj) { return onika::memory::memory_bytes(obj); }
-};
-
-}  // namespace memory
-}  // namespace onika

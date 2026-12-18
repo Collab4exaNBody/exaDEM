@@ -5,7 +5,7 @@ includes:
 grid_flavor: grid_flavor_dem_fragmentation
 
 evaluate_polyhedron_displ:
-  rebind: { threshold: max_displ , result: particle_displ }
+  rebind: { threshold: max_displ_lab , result: particle_displ }
   body: 
     - vertex_displ_over
 
@@ -74,7 +74,6 @@ init_update_particle_neighbors:
   - chunk_neighbors_contact
   - prepro_fragmentation
   - chunk_neighbors_impl
-#  - nbh_polyhedron_obb_tree
   - do_update_persistent_interactions_if_required
 #  - check_classifier_interaction_pair
   - stats_classifier
