@@ -28,6 +28,13 @@ ONIKA_HOST_DEVICE_FUNC inline void brownian_draw6(uint64_t seed, uint64_t id, ui
   }
 }
 
+/**
+ * @brief Langevin thermostat applied to each particle: Stokes drag + random force and torque.
+ *
+ * F += -zeta_t v + sqrt(2 kT zeta_t / dt) psi,   zeta_t = 6 pi eta a
+ * M += -zeta_r w + sqrt(2 kT zeta_r / dt) phi,   zeta_r = 8 pi eta a^3
+ * where a is the hydrodynamic radius and psi, phi are standard Gaussian vectors (fluctuation-dissipation theorem).
+ */
 struct BrownianForceFunctor {
   double six_pi_eta;
   double two_kT_over_dt;
