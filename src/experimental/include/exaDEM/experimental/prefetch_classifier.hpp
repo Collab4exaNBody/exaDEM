@@ -28,7 +28,7 @@ namespace exaDEM {
 template <typename VecT>
 inline void prefetch_classifier_vector(VecT& vec, int device, onikaStream_t& st) {
   if (!vec.empty()) {
-    ONIKA_PREFETCH(vec.data(), vec.size() * sizeof(typename VecT::value_type), device, st);
+    exaDEM::gpu::prefetch(vec.data(), vec.size() * sizeof(typename VecT::value_type), device, st);
   }
 }
 
@@ -43,7 +43,7 @@ struct PrefetchClassifierFieldFunctor {
 };
 
 /// @brief Prefetches every buffer (particle-particle, particle-driver, inner-bond, contact
-/// state) of a Classifier to `device`. `device` may be cudaCpuDeviceId to prefetch back to host.
+/// state) of a Classifier to `device`.
 inline void prefetch_classifier(Classifier& classifier, int device, onikaStream_t& st) {
   PrefetchClassifierFieldFunctor func{device, st};
 

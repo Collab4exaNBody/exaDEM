@@ -19,18 +19,23 @@ under the License.
 
 #ifdef ONIKA_CUDA_VERSION
 
-#include <exanb/core/grid.h>
-#include <exanb/core/make_grid_variant_operator.h>
 #include <mpi.h>
+#include <algorithm>
+
+// onika
 #include <onika/cuda/cuda_context.h>
+#include <onika/parallel/parallel_for.h>
 #include <onika/scg/operator.h>
 #include <onika/scg/operator_factory.h>
 #include <onika/scg/operator_slot.h>
 
-#include <algorithm>
-#include <cub/cub.cuh>
-#include <thrust/iterator/counting_iterator.h>
+// exaNBody
+#include <exanb/core/grid.h>
+#include <exanb/core/make_grid_variant_operator.h>
+
+// exaDEM
 #include <exaDEM/classifier/classifier.hpp>
+#include <exaDEM/experimental/gpu_compat.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_gpu_pccp.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_utils.hpp>
 #include <exaDEM/forcefield/contact_force_accessor.hpp>
@@ -39,18 +44,11 @@ under the License.
 #include <exaDEM/interface/broken_ghost_exchange.hpp>
 #include <exaDEM/interface/interface.hpp>
 #include <exaDEM/shapes.hpp>
-#include <vector>
 
 namespace exaDEM {
 using namespace exanb;
 
 namespace broken_gpu {
-
-constexpr int kThreads = 128;
-constexpr int kBlockX = 8;
-constexpr int kBlockY = 8;
-
-inline int nblocks(size_t n) { return static_cast<int>((n + kThreads - 1) / kThreads); }
 
 /** @brief Raw device buffer (no host initialization, unlike CudaMMVector). */
 template <typename T>
@@ -62,13 +60,13 @@ struct DeviceBuffer {
   DeviceBuffer(const DeviceBuffer&) = delete;
   DeviceBuffer& operator=(const DeviceBuffer&) = delete;
   ~DeviceBuffer() {
-    if (ptr_) cudaFree(ptr_);
+    if (ptr_) ONIKA_CU_FREE(ptr_);
   }
   T* reserve(size_t n) {
     if (n > capacity_) {
-      if (ptr_) ONIKA_CU_CHECK_ERRORS(cudaFree(ptr_));
+      if (ptr_) ONIKA_CU_CHECK_ERRORS(ONIKA_CU_FREE(ptr_));
       capacity_ = std::max(n, 2 * capacity_);
-      ONIKA_CU_CHECK_ERRORS(cudaMalloc(&ptr_, capacity_ * sizeof(T)));
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MALLOC(&ptr_, capacity_ * sizeof(T)));
     }
     return ptr_;
   }
@@ -78,8 +76,8 @@ struct DeviceBuffer {
 template <typename T>
 inline T read_device(const T* ptr, onikaStream_t st) {
   T value;
-  ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(&value, ptr, sizeof(T), cudaMemcpyDeviceToHost, st));
-  ONIKA_CU_STREAM_SYNCHRONIZE(st);
+  ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(&value, ptr, sizeof(T), st));
+  ONIKA_CU_CHECK_ERRORS(ONIKA_CU_STREAM_SYNCHRONIZE(st));
   return value;
 }
 
@@ -132,26 +130,20 @@ struct PairHistoryRef {
 };
 
 struct Plus {
-  __device__ inline uint32_t operator()(uint32_t a, uint32_t b) const { return a + b; }
+  ONIKA_HOST_DEVICE_FUNC inline uint32_t operator()(uint32_t a, uint32_t b) const { return a + b; }
   // CountInteractionsPPKernel only writes the PP counters.
-  __device__ inline InteractionTypePerCellCounter operator()(const InteractionTypePerCellCounter& a,
-                                                             const InteractionTypePerCellCounter& b) const {
+  ONIKA_HOST_DEVICE_FUNC inline InteractionTypePerCellCounter operator()(const InteractionTypePerCellCounter& a,
+                                                                         const InteractionTypePerCellCounter& b) const {
     InteractionTypePerCellCounter r = {};
     for (int t = 0; t < InteractionTypeId::NTypesPP; t++) r[t] = a[t] + b[t];
     return r;
   }
 };
 
-template <typename T>
-__global__ void scan_total_kernel(const T* in, const T* scan, size_t n, T* total) {
-  *total = Plus{}(scan[n - 1], in[n - 1]);
-}
-
 /** @brief cub primitives with persistent temporary storage, one host sync each. */
 struct DeviceOps {
   DeviceBuffer<char> tmp_;
   DeviceBuffer<uint64_t> num_;
-  DeviceBuffer<InteractionTypePerCellCounter> total_;  // large enough for every scanned type
 
   void* tmp(size_t bytes) { return tmp_.reserve(std::max<size_t>(bytes, 1)); }
 
@@ -159,7 +151,7 @@ struct DeviceOps {
   template <typename PredT>
   size_t select(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st) {
     if (n == 0) return 0;
-    thrust::counting_iterator<uint32_t> in(0);
+    gpu::counting_iterator<uint32_t> in(0);
     size_t bytes = 0;
     ONIKA_CU_CHECK_ERRORS(cub::DeviceSelect::If(nullptr, bytes, in, out.reserve(n), num_.reserve(1), n, pred, st));
     ONIKA_CU_CHECK_ERRORS(cub::DeviceSelect::If(tmp(bytes), bytes, in, out.data(), num_.data(), n, pred, st));
@@ -170,7 +162,7 @@ struct DeviceOps {
   template <typename PredT>
   size_t partition(size_t n, PredT pred, DeviceBuffer<uint32_t>& out, onikaStream_t st) {
     if (n == 0) return 0;
-    thrust::counting_iterator<uint32_t> in(0);
+    gpu::counting_iterator<uint32_t> in(0);
     size_t bytes = 0;
     ONIKA_CU_CHECK_ERRORS(cub::DevicePartition::If(nullptr, bytes, in, out.reserve(n), num_.reserve(1), n, pred, st));
     ONIKA_CU_CHECK_ERRORS(cub::DevicePartition::If(tmp(bytes), bytes, in, out.data(), num_.data(), n, pred, st));
@@ -180,42 +172,51 @@ struct DeviceOps {
   /** @brief Exclusive prefix sum, returns the total. */
   template <typename T>
   T exclusive_sum(const T* in, T* out, size_t n, onikaStream_t st) {
-    static_assert(sizeof(T) <= sizeof(InteractionTypePerCellCounter));
     if (n == 0) return T{};
-    ONIKA_CU_CHECK_ERRORS(cudaGetLastError());
+    ONIKA_CU_CHECK_ERRORS(gpu::get_last_error());
     size_t bytes = 0;
     ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveScan(nullptr, bytes, in, out, Plus{}, T{}, n, st));
     ONIKA_CU_CHECK_ERRORS(cub::DeviceScan::ExclusiveScan(tmp(bytes), bytes, in, out, Plus{}, T{}, n, st));
-    T* total = reinterpret_cast<T*>(total_.reserve(1));
-    scan_total_kernel<<<1, 1, 0, st>>>(in, out, n, total);
-    return read_device(total, st);
+    T last[2];
+    ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(&last[0], in + n - 1, sizeof(T), st));
+    ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(&last[1], out + n - 1, sizeof(T), st));
+    ONIKA_CU_CHECK_ERRORS(ONIKA_CU_STREAM_SYNCHRONIZE(st));
+    return Plus{}(last[1], last[0]);
   }
 };
 
 struct IsBroken {
   const uint8_t* break_interface;
-  __device__ inline bool operator()(size_t i) const { return break_interface[i] != 0; }
+  ONIKA_HOST_DEVICE_FUNC inline bool operator()(size_t i) const { return break_interface[i] != 0; }
 };
 
 struct IsOwnerGhost {
   const uint32_t* broken;
   const Interface* interfaces;
   const uint8_t* ghost;
-  __device__ inline bool operator()(size_t i) const {
+  ONIKA_HOST_DEVICE_FUNC inline bool operator()(size_t i) const {
     return ghost[interfaces[broken[i]].loc_] == InteractionPair::OwnerGhost;
   }
 };
 
 struct IsMatched {
   const int* first;
-  __device__ inline bool operator()(size_t i) const { return first[i] >= 0; }
+  ONIKA_HOST_DEVICE_FUNC inline bool operator()(size_t i) const { return first[i] >= 0; }
 };
 
 // Same rule as broken_interface_friction_updater.
 template <typename CellsT, typename CpT>
-__global__ void friction_update_kernel(size_t k, const uint32_t* broken, const Interface* interfaces, BondFields b,
-                                       CellsT cells, CpT cp, const double* dn, const Vec3d* fn, const Vec3d* ft) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < k; t += gridDim.x * blockDim.x) {
+struct FrictionUpdateFunc {
+  const uint32_t* broken;
+  const Interface* interfaces;
+  BondFields b;
+  CellsT cells;
+  CpT cp;
+  const double* dn;
+  const Vec3d* fn;
+  const Vec3d* ft;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const {
     const Interface itf = interfaces[broken[t]];
     const size_t o = itf.loc_;
     const auto type_a = cells[b.cell_i[o]][field::group][b.p_i[o]];
@@ -229,19 +230,26 @@ __global__ void friction_update_kernel(size_t k, const uint32_t* broken, const I
       if (dn[j] > 0) b.friction[j] = Vec3d{0, 0, 0};
     }
   }
-}
+};
 
-__global__ void ghost_sizes_kernel(size_t m, const uint32_t* ghost_sel, const uint32_t* broken,
-                                   const Interface* interfaces, uint32_t* sizes) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < m; t += gridDim.x * blockDim.x) {
-    sizes[t] = interfaces[broken[ghost_sel[t]]].size_;
-  }
-}
+struct GhostSizesFunc {
+  const uint32_t* ghost_sel;
+  const uint32_t* broken;
+  const Interface* interfaces;
+  uint32_t* sizes;
 
-__global__ void pack_ghost_kernel(size_t m, const uint32_t* ghost_sel, const uint32_t* broken,
-                                  const Interface* interfaces, const uint32_t* offsets, BondFields b,
-                                  BrokenGhostBond* send) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < m; t += gridDim.x * blockDim.x) {
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const { sizes[t] = interfaces[broken[ghost_sel[t]]].size_; }
+};
+
+struct PackGhostFunc {
+  const uint32_t* ghost_sel;
+  const uint32_t* broken;
+  const Interface* interfaces;
+  const uint32_t* offsets;
+  BondFields b;
+  BrokenGhostBond* send;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const {
     const Interface itf = interfaces[broken[ghost_sel[t]]];
     BrokenGhostBond* out = send + offsets[t];
     for (size_t j = 0; j < itf.size_; j++) {
@@ -249,20 +257,26 @@ __global__ void pack_ghost_kernel(size_t m, const uint32_t* ghost_sel, const uin
       out[j] = {b.id_i[s], b.id_j[s], b.sub_i[s], b.sub_j[s], b.friction[s]};
     }
   }
-}
+};
 
 ONIKA_HOST_DEVICE_FUNC inline bool key_less(const BrokenGhostBond& a, uint64_t id_i, uint64_t id_j) {
   return a.id_i < id_i || (a.id_i == id_i && a.id_j < id_j);
 }
 
 // recv is sorted by (id_i, id_j): first[p] = first received bond of the PartnerGhost interface p, or -1.
-__global__ void match_partner_kernel(size_t n_partner, const Interface* partner, BondFields b,
-                                     const BrokenGhostBond* recv, size_t n_recv, int* first, uint32_t* count) {
-  for (size_t p = blockIdx.x * blockDim.x + threadIdx.x; p < n_partner; p += gridDim.x * blockDim.x) {
+struct MatchPartnerFunc {
+  const Interface* partner;
+  BondFields b;
+  const BrokenGhostBond* recv;
+  size_t n_recv;
+  int* first;
+  uint32_t* count;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t p) const {
     first[p] = -1;
     const Interface itf = partner[p];
     const size_t o = itf.loc_;
-    if (!b.unbroken[o]) continue;
+    if (!b.unbroken[o]) return;
     const uint64_t id_i = b.id_i[o], id_j = b.id_j[o];
     size_t lo = 0, hi = n_recv;
     while (lo < hi) {
@@ -272,7 +286,7 @@ __global__ void match_partner_kernel(size_t n_partner, const Interface* partner,
       else
         hi = mid;
     }
-    if (lo == n_recv || recv[lo].id_i != id_i || recv[lo].id_j != id_j) continue;
+    if (lo == n_recv || recv[lo].id_i != id_i || recv[lo].id_j != id_j) return;
     size_t end = lo;
     while (end < n_recv && recv[end].id_i == id_i && recv[end].id_j == id_j) end++;
     first[p] = lo;
@@ -282,7 +296,7 @@ __global__ void match_partner_kernel(size_t n_partner, const Interface* partner,
       b.friction[j] = Vec3d{0, 0, 0};
     }
   }
-}
+};
 
 struct PairArrays {
   uint32_t* cell_i;
@@ -293,20 +307,31 @@ struct PairArrays {
   PairHistoryRef* hist;
 };
 
-__global__ void local_pairs_kernel(size_t k, const uint32_t* broken, const Interface* interfaces, BondFields b,
-                                   PairArrays pairs) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < k; t += gridDim.x * blockDim.x) {
+struct LocalPairsFunc {
+  const uint32_t* broken;
+  const Interface* interfaces;
+  BondFields b;
+  PairArrays pairs;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const {
     const Interface itf = interfaces[broken[t]];
     const size_t o = itf.loc_;
     b.owner_partner(o, pairs.cell_i[t], pairs.p_i[t], pairs.cell_j[t], pairs.p_j[t]);
     pairs.ghost[t] = b.ghost[o];
     pairs.hist[t] = {static_cast<uint32_t>(o), static_cast<uint32_t>(itf.size_), 0};
   }
-}
+};
 
-__global__ void partner_pairs_kernel(size_t q, size_t shift, const uint32_t* matched, const Interface* partner,
-                                     const int* first, const uint32_t* count, BondFields b, PairArrays pairs) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < q; t += gridDim.x * blockDim.x) {
+struct PartnerPairsFunc {
+  size_t shift;
+  const uint32_t* matched;
+  const Interface* partner;
+  const int* first;
+  const uint32_t* count;
+  BondFields b;
+  PairArrays pairs;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const {
     const uint32_t p = matched[t];
     const size_t o = partner[p].loc_;
     const size_t d = shift + t;
@@ -314,17 +339,20 @@ __global__ void partner_pairs_kernel(size_t q, size_t shift, const uint32_t* mat
     pairs.ghost[d] = InteractionPair::PartnerGhost;
     pairs.hist[d] = {static_cast<uint32_t>(first[p]), count[p], 1};
   }
-}
+};
 
 struct TypeBase {
   int v[InteractionTypeId::NTypesPP];
 };
 
-__global__ void add_base_kernel(size_t n, InteractionTypePerCellCounter* prefix, TypeBase base) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
+struct AddBaseFunc {
+  InteractionTypePerCellCounter* prefix;
+  TypeBase base;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
     for (int t = 0; t < InteractionTypeId::NTypesPP; t++) prefix[i][t] += base.v[t];
   }
-}
+};
 
 // Same matching rules as add_broken_interface_contacts (local) and add_broken_interface_ghost_contacts (ghost).
 struct BrokenPairHistory {
@@ -351,19 +379,32 @@ struct BrokenPairHistory {
   }
 };
 
-__global__ void clear_friction_kernel(size_t k, const uint32_t* broken, const Interface* interfaces, Vec3d* friction) {
-  for (size_t t = blockIdx.x * blockDim.x + threadIdx.x; t < k; t += gridDim.x * blockDim.x) {
+/** @brief Device copy of a BrokenPairHistory: keeps FillInteractionsPPFunc within onika's functor size limit. */
+struct BrokenPairHistoryPtr {
+  const BrokenPairHistory* h;
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(size_t pair, PlaceholderInteraction& item) const { (*h)(pair, item); }
+};
+
+struct ClearFrictionFunc {
+  const uint32_t* broken;
+  const Interface* interfaces;
+  Vec3d* friction;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t t) const {
     const Interface itf = interfaces[broken[t]];
     for (size_t j = itf.loc_; j < itf.loc_ + itf.size_; j++) friction[j] = Vec3d{0, 0, 0};
   }
-}
+};
 
 // kept_rev: kept indices in reverse order (rear of the partition).
-__global__ void gather_kept_kernel(size_t n, const uint32_t* kept_rev, const Interface* in, Interface* out) {
-  for (size_t i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
-    out[i] = in[kept_rev[n - 1 - i]];
-  }
-}
+struct GatherKeptFunc {
+  size_t n;
+  const uint32_t* kept_rev;
+  const Interface* in;
+  Interface* out;
+
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const { out[i] = in[kept_rev[n - 1 - i]]; }
+};
 
 struct Scratch {
   DeviceOps ops_;
@@ -382,9 +423,40 @@ struct Scratch {
   DeviceBuffer<PairHistoryRef> hist_;
   DeviceBuffer<InteractionTypePerCellCounter> counts_, prefix_;
   DeviceBuffer<Interface> interfaces_;
+  DeviceBuffer<BrokenPairHistory> history_;
+  BrokenPairHistory host_history_;  // source of the async copy into history_
   std::vector<BrokenGhostBond> host_send_, host_recv_;
 };
 }  // namespace broken_gpu
+}  // namespace exaDEM
+
+namespace onika {
+namespace parallel {
+template <typename CellsT, typename CpT>
+struct ParallelForFunctorTraits<exaDEM::broken_gpu::FrictionUpdateFunc<CellsT, CpT>> {
+  static inline constexpr bool RequiresBlockSynchronousCall = false;
+  static inline constexpr bool CudaCompatible = true;
+};
+#define EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(F)                            \
+  template <>                                                          \
+  struct ParallelForFunctorTraits<exaDEM::broken_gpu::F> {             \
+    static inline constexpr bool RequiresBlockSynchronousCall = false; \
+    static inline constexpr bool CudaCompatible = true;                \
+  };
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(GhostSizesFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(PackGhostFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(MatchPartnerFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(LocalPairsFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(PartnerPairsFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(AddBaseFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(ClearFrictionFunc)
+EXADEM_BROKEN_GPU_FUNCTOR_TRAITS(GatherKeptFunc)
+#undef EXADEM_BROKEN_GPU_FUNCTOR_TRAITS
+}  // namespace parallel
+}  // namespace onika
+
+namespace exaDEM {
+using namespace exanb;
 
 template <typename GridT, class = AssertGridHasFields<GridT>>
 class UpdateBrokenInterfacesGPU : public OperatorNode {
@@ -413,10 +485,6 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
         GPU version of broken_interface_friction_updater + add_broken_interface_ghost_contacts +
         add_broken_interface_contacts. Must run after apply_interface_fracture_criterion.
 
-        Broken interfaces are compacted on the device; only the counts and the bonds of the broken
-        OwnerGhost interfaces (48 bytes per bond) go through the host, and are exchanged with the
-        ghost neighbors only (no global collective).
-
         YAML example:
 
           - update_broken_interfaces_gpu
@@ -425,6 +493,11 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
 
   inline void execute() final {
     using namespace broken_gpu;
+    using onika::parallel::block_parallel_for;
+    using onika::parallel::flush;
+    using onika::parallel::parallel_for;
+    using onika::parallel::ParallelForOptions;
+    using onika::parallel::set_lane;
     if (!(*broken_interface)) {
       return;  // globally consistent
     }
@@ -433,17 +506,26 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     }
 
     ONIKA_CU_DEVICE_SYNCHRONIZE();
-    // Clear a non-sticky error left by an unchecked call (e.g. cudaMemPrefetchAsync unsupported on WSL).
-    if (cudaError_t pending = cudaGetLastError(); pending != cudaSuccess) {
-      ldbg << "update_broken_interfaces_gpu: clearing pending CUDA error: " << cudaGetErrorString(pending) << std::endl;
+    // Clear a non-sticky error left by an unchecked call (e.g. a memory prefetch unsupported on WSL).
+    if (onikaError_t pending = gpu::get_last_error(); pending != onikaSuccess) {
+      ldbg << "update_broken_interfaces_gpu: clearing pending GPU error: " << gpu::error_string(pending) << std::endl;
     }
-    onikaStream_t st = global_cuda_ctx()->getThreadStream(0);
+
+    // onika kernels, cub calls and copies all go through the stream of this lane, in order.
+    constexpr int kLane = 0;
+    auto& queue = parallel_execution_queue();
+    onikaStream_t st = global_cuda_ctx()->getThreadStream(kLane);
+    const ParallelForOptions opts;
+    auto launch = [&](size_t n, const auto& func, const char* tag) {
+      queue << set_lane(kLane) << parallel_for(n, func, parallel_execution_context(tag), opts) << flush;
+    };
+
     Scratch& s = *scratch;
     InterfaceManager& interfaces = *im;
     const size_t n_interfaces = interfaces.size();
     auto ib_view = ic->get_sticked_interaction_wrapper();
     BondFields bonds = make_bond_fields(ib_view);
-    auto [dn, cp_unused, fn, ft] = ic->contact_state(InteractionTypeId::InnerBondId);
+    const auto contact_state = ic->contact_state(InteractionTypeId::InnerBondId);
     const auto cells = grid->cells();
     const Interface* itf = interfaces.data_.data();
 
@@ -452,12 +534,20 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     const uint32_t* broken = s.part_.data();
     if (k > 0) {
       const auto cp = multimat_cp->get_multimat_accessor();
-      friction_update_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds, cells, cp, dn, fn, ft);
+      FrictionUpdateFunc<decltype(cells), decltype(cp)> func = {broken,
+                                                                itf,
+                                                                bonds,
+                                                                cells,
+                                                                cp,
+                                                                std::get<0>(contact_state),
+                                                                std::get<2>(contact_state),
+                                                                std::get<3>(contact_state)};
+      launch(k, func, "friction_update");
     }
 
     *broken_interface = !(*enable_broken_interface_contacts);
     if (*broken_interface) {
-      ONIKA_CU_STREAM_SYNCHRONIZE(st);
+      queue.wait(kLane);
       return;  // rebuild
     }
 
@@ -465,14 +555,14 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
     const size_t m = s.ops_.select(k, IsOwnerGhost{broken, itf, bonds.ghost}, s.ghost_sel_, st);
     size_t n_send = 0;
     if (m > 0) {
-      ghost_sizes_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf, s.sizes_.reserve(m));
+      launch(m, GhostSizesFunc{s.ghost_sel_.data(), broken, itf, s.sizes_.reserve(m)}, "ghost_sizes");
       n_send = s.ops_.exclusive_sum(s.sizes_.data(), s.offsets_.reserve(m), m, st);
-      pack_ghost_kernel<<<nblocks(m), kThreads, 0, st>>>(m, s.ghost_sel_.data(), broken, itf, s.offsets_.data(), bonds,
-                                                         s.send_.reserve(n_send));
+      launch(m, PackGhostFunc{s.ghost_sel_.data(), broken, itf, s.offsets_.data(), bonds, s.send_.reserve(n_send)},
+             "pack_ghost");
       s.host_send_.resize(n_send);
-      ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(s.host_send_.data(), s.send_.data(), n_send * sizeof(BrokenGhostBond),
-                                            cudaMemcpyDeviceToHost, st));
-      ONIKA_CU_STREAM_SYNCHRONIZE(st);
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(s.host_send_.data(), s.send_.data(), n_send * sizeof(BrokenGhostBond), st));
+      queue.wait(kLane);
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_STREAM_SYNCHRONIZE(st));
     }
 
     // 3. Neighbor exchange (host staging)
@@ -486,11 +576,12 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
 
       // 4. Match the PartnerGhost copies
       if (n_partner > 0) {
-        ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(s.recv_.reserve(n_recv), s.host_recv_.data(),
-                                              n_recv * sizeof(BrokenGhostBond), cudaMemcpyHostToDevice, st));
-        match_partner_kernel<<<nblocks(n_partner), kThreads, 0, st>>>(
-            n_partner, interfaces.partner_ghost_data_.data(), bonds, s.recv_.data(), n_recv,
-            s.first_.reserve(n_partner), s.count_.reserve(n_partner));
+        ONIKA_CU_CHECK_ERRORS(
+            ONIKA_CU_MEMCPY(s.recv_.reserve(n_recv), s.host_recv_.data(), n_recv * sizeof(BrokenGhostBond), st));
+        launch(n_partner,
+               MatchPartnerFunc{interfaces.partner_ghost_data_.data(), bonds, s.recv_.data(), n_recv,
+                                s.first_.reserve(n_partner), s.count_.reserve(n_partner)},
+               "match_partner");
         q = s.ops_.select(n_partner, IsMatched{s.first_.data()}, s.matched_, st);
       }
     }
@@ -506,20 +597,24 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
       PairArrays pairs = {s.cell_i_.reserve(n_pairs), s.cell_j_.reserve(n_pairs), s.p_i_.reserve(n_pairs),
                           s.p_j_.reserve(n_pairs),    s.ghost_.reserve(n_pairs),  s.hist_.reserve(n_pairs)};
       if (k > 0) {
-        local_pairs_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds, pairs);
+        launch(k, LocalPairsFunc{broken, itf, bonds, pairs}, "local_pairs");
       }
       if (q > 0) {
-        partner_pairs_kernel<<<nblocks(q), kThreads, 0, st>>>(q, k, s.matched_.data(),
-                                                              interfaces.partner_ghost_data_.data(), s.first_.data(),
-                                                              s.count_.data(), bonds, pairs);
+        launch(q,
+               PartnerPairsFunc{k, s.matched_.data(), interfaces.partner_ghost_data_.data(), s.first_.data(),
+                                s.count_.data(), bonds, pairs},
+               "partner_pairs");
       }
 
       auto* vertex_fields = cvf->data();
       const shape* shps = shapes_collection->data();
-      dim3 block(kBlockX, kBlockY, 1);
-      CountInteractionsPPKernel<kBlockX, kBlockY>
-          <<<n_pairs, block, 0, st>>>(cells, vertex_fields, shps, *rcut_inc, pairs.cell_i, pairs.cell_j, pairs.p_i,
-                                      pairs.p_j, s.counts_.reserve(n_pairs), n_pairs);
+      CountInteractionsPPFunc<decltype(cells)> count_pp = {cells,     vertex_fields, shps,
+                                                           *rcut_inc, pairs.cell_i,  pairs.cell_j,
+                                                           pairs.p_i, pairs.p_j,     s.counts_.reserve(n_pairs)};
+      queue << set_lane(kLane)
+            << block_parallel_for(n_pairs, count_pp, parallel_execution_context("count_interactions_pp"),
+                                  pair_block_options())
+            << flush;
 
       InteractionTypePerCellCounter* prefix = s.prefix_.reserve(n_pairs);
       const InteractionTypePerCellCounter totals = s.ops_.exclusive_sum(s.counts_.data(), prefix, n_pairs, st);
@@ -534,32 +629,39 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
         accessor[InteractionTypeId::FirstIdParticle + t] =
             ic->get_data<InteractionType::ParticleParticle>(InteractionTypeId::FirstIdParticle + t).view();
       }
-      add_base_kernel<<<nblocks(n_pairs), kThreads, 0, st>>>(n_pairs, prefix, base);
-      BrokenPairHistory history = {pairs.hist, bonds, s.recv_.data()};
-      FillInteractionsPPKernel<kBlockX, kBlockY>
-          <<<n_pairs, block, 0, st>>>(cells, vertex_fields, shps, *rcut_inc, pairs.cell_i, pairs.cell_j, pairs.p_i,
-                                      pairs.p_j, pairs.ghost, prefix, accessor, n_pairs, history);
+      launch(n_pairs, AddBaseFunc{prefix, base}, "add_base");
+      s.host_history_ = {pairs.hist, bonds, s.recv_.data()};
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMCPY(s.history_.reserve(1), &s.host_history_, sizeof(BrokenPairHistory), st));
+      FillInteractionsPPFunc<decltype(cells), BrokenPairHistoryPtr> fill_pp = {
+          cells,     vertex_fields, shps,        *rcut_inc, pairs.cell_i, pairs.cell_j,
+          pairs.p_i, pairs.p_j,     pairs.ghost, prefix,    accessor,     {s.history_.data()}};
+      queue << set_lane(kLane)
+            << block_parallel_for(n_pairs, fill_pp, parallel_execution_context("fill_interactions_pp"),
+                                  pair_block_options())
+            << flush;
+      ONIKA_CU_CHECK_ERRORS(gpu::get_last_error());
     }
 
     // 6. The friction now lives in the tail; drop the broken local interfaces.
     if (k > 0) {
-      clear_friction_kernel<<<nblocks(k), kThreads, 0, st>>>(k, broken, itf, bonds.friction);
+      launch(k, ClearFrictionFunc{broken, itf, bonds.friction}, "clear_friction");
       const size_t n_kept = n_interfaces - k;
       if (n_kept > 0) {
-        gather_kept_kernel<<<nblocks(n_kept), kThreads, 0, st>>>(n_kept, broken + k, itf,
-                                                                 s.interfaces_.reserve(n_kept));
-        ONIKA_CU_CHECK_ERRORS(cudaMemcpyAsync(interfaces.data_.data(), s.interfaces_.data(), n_kept * sizeof(Interface),
-                                              cudaMemcpyDeviceToDevice, st));
+        launch(n_kept, GatherKeptFunc{n_kept, broken + k, itf, s.interfaces_.reserve(n_kept)}, "gather_kept");
+        ONIKA_CU_CHECK_ERRORS(
+            ONIKA_CU_MEMCPY(interfaces.data_.data(), s.interfaces_.data(), n_kept * sizeof(Interface), st));
       }
-      ONIKA_CU_STREAM_SYNCHRONIZE(st);
+      queue.wait(kLane);
+      ONIKA_CU_CHECK_ERRORS(ONIKA_CU_STREAM_SYNCHRONIZE(st));
       interfaces.data_.resize(n_kept);
       interfaces.break_interface_.resize(n_kept);
       if (n_kept > 0) {
-        ONIKA_CU_CHECK_ERRORS(cudaMemsetAsync(interfaces.break_interface_.data(), 0, n_kept, st));
+        ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMSET(interfaces.break_interface_.data(), 0, n_kept, st));
       }
     }
-    ONIKA_CU_STREAM_SYNCHRONIZE(st);
-    ONIKA_CU_CHECK_ERRORS(cudaGetLastError());
+    queue.wait(kLane);
+    ONIKA_CU_CHECK_ERRORS(ONIKA_CU_STREAM_SYNCHRONIZE(st));
+    ONIKA_CU_CHECK_ERRORS(gpu::get_last_error());
 
     ldbg << "update_broken_interfaces_gpu: " << k << " broken interfaces (" << m << " OwnerGhost, " << n_send
          << " bonds sent), " << n_recv << " bonds received, " << q << " PartnerGhost interfaces updated, " << n_contacts
