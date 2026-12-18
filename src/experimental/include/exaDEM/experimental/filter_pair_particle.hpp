@@ -23,7 +23,7 @@ under the License.
 #include <onika/memory/allocator.h>
 
 #include <algorithm>
-#ifdef __GLIBCXX__
+#ifdef __GLIBCXX__  // warning
 #include <parallel/algorithm>
 #endif
 #include <compare>
@@ -50,8 +50,6 @@ inline void build_list_of_ignore_pair(ListOfIgnorePairs& ignore_pairs, const siz
   ignore_pairs.list_.clear();
 
   ONIKA_CU_PROF_RANGE_PUSH("build_list_of_ignore_pair::build");
-  // Order doesn't matter here (the list gets sorted right after), so each thread accumulates
-  // into a private vector and merges it in once it's done, rather than counting cells upfront.
 #pragma omp parallel
   {
     std::vector<IgnorePairEntry> local;

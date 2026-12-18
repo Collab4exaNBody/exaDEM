@@ -17,21 +17,8 @@ specific language governing permissions and limitations
 under the License.
 */
 #pragma once
+#include <exaDEM/experimental/gpu_compat.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/nbh_storage.hpp>
-
-static inline onikaError_t ONIKA_PREFETCH(const void* ptr, size_t size, int device, onikaStream_t stream) {
-#ifdef ONIKA_CUDA_VERSION
-#if CUDART_VERSION >= 13000
-  cudaMemLocation loc = {(device == cudaCpuDeviceId) ? cudaMemLocationTypeHost : cudaMemLocationTypeDevice,
-                         (device == cudaCpuDeviceId) ? 0 : device};
-  return cudaMemPrefetchAsync(ptr, size, loc, 0, stream);
-#else
-  return cudaMemPrefetchAsync(ptr, size, device, stream);
-#endif
-#else
-  return onikaError_t(0);
-#endif
-}
 
 namespace exaDEM {
 /** @brief Active interactions of the classifier PP tail (see Classifier::append_pp_tail), grouped by owner cell. */
@@ -72,9 +59,10 @@ struct CellInteractionInformation {
   // Prefetch all vectors to CPU memory asynchronously
   void prefetch_cpu(onikaStream_t& st) {
 #ifdef ONIKA_CUDA_VERSION
-    ONIKA_PREFETCH(start_cell_.data(), start_cell_.size() * sizeof(size_t), cudaCpuDeviceId, st);
-    ONIKA_PREFETCH(number_of_pair_cells_.data(), number_of_pair_cells_.size() * sizeof(size_t), cudaCpuDeviceId, st);
-    ONIKA_PREFETCH(update_ghost_.data(), update_ghost_.size() * sizeof(uint8_t), cudaCpuDeviceId, st);
+    exaDEM::gpu::prefetch(start_cell_.data(), start_cell_.size() * sizeof(size_t), exaDEM::gpu::kCpuDeviceId, st);
+    exaDEM::gpu::prefetch(number_of_pair_cells_.data(), number_of_pair_cells_.size() * sizeof(size_t),
+                          exaDEM::gpu::kCpuDeviceId, st);
+    exaDEM::gpu::prefetch(update_ghost_.data(), update_ghost_.size() * sizeof(uint8_t), exaDEM::gpu::kCpuDeviceId, st);
 #endif
   }
 };

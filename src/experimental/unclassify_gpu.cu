@@ -17,16 +17,19 @@ specific language governing permissions and limitations
 under the License.
 */
 
-#define DEBUG_NBH_GPU 1
+#include <onika/scg/operator.h>
+#include <onika/scg/operator_factory.h>
+#include <onika/scg/operator_slot.h>
+#include <onika/parallel/parallel_for.h>
+
+// exaNBody
 
 #include <exanb/core/domain.h>
 #include <exanb/core/grid.h>
 #include <exanb/core/make_grid_variant_operator.h>
 #include <exanb/core/parallel_grid_algorithm.h>
-#include <onika/scg/operator.h>
-#include <onika/scg/operator_factory.h>
-#include <onika/scg/operator_slot.h>
-#include <onika/parallel/parallel_for.h>
+
+// exaDEM
 
 #include <exaDEM/classifier/classifier.hpp>
 #include <exaDEM/experimental/polyhedron/nbh_gpu/interaction_list_layout.hpp>
