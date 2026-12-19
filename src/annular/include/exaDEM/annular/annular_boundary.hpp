@@ -42,7 +42,7 @@ namespace exaDEM {
  */
 struct AnnularBoundary {
   exanb::Vec3d center = {0, 0, 0};
-  double angle = 0;  // radians, in (0, pi]
+  double angle = 0;                       // radians, in (0, pi]
   double sh = 0, ch = 1, sa = 0, ca = 1;  // sin/cos of angle/2 and of angle
 
   AnnularBoundary() = default;
