@@ -1,0 +1,62 @@
+######### Annular (angular periodic) boundary conditions ####################
+## Include it after config_spheres.msp / config_polyhedra.msp, and define in your input file:
+##   annular_boundary: { center: [0, 0, 0], angle: 30 }   # axis // z through center, angle in degrees
+## The domain y-min must contain the axis, x and y must not be periodic.
+
+global:
+  enable_domain_extension: false
+
+ghost_full_update:
+  - ghost_comm_scheme:
+     mpi_tag: 220192
+  - ghost_update_all
+  - annular_ghost_comm_scheme
+  - annular_ghost_update: { create_particles: true }
+  - update_traversals
+  - compute_all_vertices
+
+update_particles_fast_body:
+  - ghost_update_rq
+  - annular_ghost_update
+  - compute_fast_vertices
+  - driver_vertices:
+     force_host: false
+
+update_particles_full_body:
+  - compress_data
+  - annular_wrap
+  - move_particles_extra_data
+  - trigger_load_balance
+  - load_balancing_if_triggered
+  - parallel_update_particles
+  - reorder_extra_data
+
+init_particles:
+  - annular_boundary
+  - annular_wrap
+  - move_particles
+  - extend_domain
+  - load_balance
+  - migrate_particles
+  - ghost_full_update
+  - grid_post_processing
+  - grid_rshape_driver:
+     force_reset: true
+  - init_update_particle_neighbors
+
+# seam contact forces are accumulated on the ghosts: send them back to their owners
+freeze:
+  - annular_ghost_forces
+  - reine_des_neiges
+
+first_iteration:
+  - init_particle_regions
+  - init_particles
+  - reset_force_moment
+  - compute_force
+  - annular_ghost_forces
+  - dt_critical
+  - default_thermodynamic_state
+  - default_print_thermodynamic_state: { print_header: true }
+  - dump_data_paraview
+  - next_time_step
