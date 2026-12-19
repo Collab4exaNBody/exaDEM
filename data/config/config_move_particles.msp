@@ -65,7 +65,7 @@ compute_all_vertices:
      force_host: true
 
 ghost_full_update:
-  - ghost_comm_scheme:
+  - dem_ghost_comm_scheme:
      mpi_tag: 220192
   - ghost_update_all
   - update_traversals
