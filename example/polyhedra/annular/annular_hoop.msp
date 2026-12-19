@@ -1,0 +1,90 @@
+includes:
+  - config_fragmentation.msp
+  - config_annular.msp
+
+io_tree:
+  - io_config:
+     dir_name: "AnnularHoopDir"
+
+# Pre-fragmented hoop (r = 7 to 13, 1.6 high) in a 60 degree annular sector, compressed and sheared by a ribbed
+# top plate rotating around the z axis. The fragments are bonded by InnerBond interactions (stick_polyhedra),
+# including across the sector seam (hoop_fragments.shp / hoop_fragments.txt, 840 shapes: exaNBody must be built with
+# -DXNB_PARTICLE_TYPE_INT=uint16_t).
+annular_boundary: { center: [0, 0, 0], angle: 60 }
+
+input_data:
+  - read_conf_rockable:
+     filename: hoop_fragments.txt
+     bounds_mode: DOMAIN
+  - density_from_shape:
+     density: 1.0
+  - inertia_from_shape
+  - set_velocity:
+     value: [0, 0, 0]
+  - multimat_contact_params:
+     default_config: { dncut: 0, kn: 1e4, kt: 8e3, kr: 0.0, fc: 0.0, mu: 0.3, damp_rate: 0.9}
+  # stiff walls: the floor carries the whole bonded hoop. A rougher floor (mu 0.7) than plate (mu 0.5) keeps the
+  # fragments from sliding as a block on the floor: they are sheared under the plate.
+  - drivers_contact_params:
+     default_config: { dncut: 0, kn: 1e5, kt: 8e4, kr: 0.0, fc: 0.0, mu: 0.5, damp_rate: 0.9}
+     group:     [   0 ]
+     driver_id: [   0 ]
+     kn:        [ 1e5 ]
+     kt:        [ 8e4 ]
+     kr:        [ 0.0 ]
+     mu:        [ 0.7 ]
+     fc:        [ 0.0 ]
+     dncut:     [ 0.0 ]
+     damprate:  [ 0.9 ]
+  # the damping of a bond is applied on each of its vertex pairs (not weighted): damp_rate is kept low for stability
+  - inner_bond_params:
+     default_config: { kn: 1e4, kt: 8e3, damp_rate: 0.05, g: 0.1 }
+
+setup_drivers:
+  - register_surface:
+     id: 0
+     state: {normal: [0,0,1], offset: 0}
+     params: { motion_type: STATIONARY }
+  - register_stl_mesh:
+     id: 1
+     filename: axis_large.stl
+     minkowski: 0.01 m
+     binary: true
+     params: { motion_type: STATIONARY }
+  - register_cylinder:
+     id: 2
+     state: {center: [0,0,0], axis: [1,1,0], radius: 16}
+     params: { motion_type: STATIONARY }
+  # ribbed top plate (full ring, local frame): pushed down with a stress sigma and rotating around the axis.
+  # Only the 60 degree sector is simulated, so the stress is applied on 1/6 of the ring area. It starts 5 cm above
+  # the hoop, the damprate limits its approach speed to sigma * surface / damprate.
+  - register_stl_mesh:
+     id: 3
+     filename: top_plate_ribbed.stl
+     minkowski: 0.01 m
+     binary: true
+     state: { center: [0, 0, 2.0], vrot: [0, 0, 0.4], mass: 100, surface: 118.752 }
+     params: { motion_type: LINEAR_COMPRESSIVE_MOTION, motion_vector: [0,0,-1], sigma: 20, damprate: 10000 }
+
+compute_force:
+  - gravity_force:
+     gravity: [0,0,-9.81]
+  - contact_multimat_polyhedron
+  - inner_bond_polyhedron
+
+domain:
+  cell_size: 1.5 m
+  periodic: [false,false,false]
+  grid_dims: [11, 10, 3]
+  bounds: [[0 , 0 , 0 ], [16.5 , 15 , 4.5 ]]
+  expandable: false
+
+global:
+  simulation_dump_frequency: -1
+  simulation_end_iteration: 50000
+  simulation_log_frequency: 1000
+  simulation_paraview_frequency: 1000
+  dt: 0.0001 s
+  rcut_inc: 0.05 m
+  apply_particle_sticking: true
+  sticking_threshold: 1e-3
