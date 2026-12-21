@@ -85,7 +85,7 @@ constexpr int kParticlePairBlockY = 8;
 template <typename T>
 void reset(onika::memory::CudaMMVector<T>& vec, onikaStream_t st = 0) {
   if (vec.size() > 0) {
-    ONIKA_CU_MEMSET(vec.data(), 0, vec.size() * sizeof(T), st);
+    ONIKA_CU_CHECK_ERRORS(exaDEM::gpu::memset_async(vec.data(), 0, vec.size() * sizeof(T), st));
   }
 }
 
