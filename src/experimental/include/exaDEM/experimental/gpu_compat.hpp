@@ -19,6 +19,7 @@ under the License.
 #pragma once
 // CUDA / HIP runtime calls that onika does not wrap.
 #include <onika/cuda/cuda_context.h>
+#include <cstring>
 
 #ifdef ONIKA_CUDA_VERSION
 #include <exaDEM/cub.hpp>
@@ -51,6 +52,25 @@ inline onikaError_t prefetch(const void* ptr, size_t size, int device, onikaStre
   return cudaMemPrefetchAsync(ptr, size, device, stream);
 #endif
 #else
+  return onikaError_t(0);
+#endif
+}
+
+inline onikaError_t memset_async(void* ptr, int value, size_t size, onikaStream_t stream) {
+#if defined(ONIKA_HIP_VERSION)
+  hipError_t err = hipMemsetAsync(ptr, value, size, stream);
+  if (err == hipErrorInvalidValue) {
+    (void)hipGetLastError();
+    err = hipStreamSynchronize(stream);
+    if (err == hipSuccess) {
+      std::memset(ptr, value, size);
+    }
+  }
+  return err;
+#elif defined(ONIKA_CUDA_VERSION)
+  return cudaMemsetAsync(ptr, value, size, stream);
+#else
+  std::memset(ptr, value, size);
   return onikaError_t(0);
 #endif
 }
