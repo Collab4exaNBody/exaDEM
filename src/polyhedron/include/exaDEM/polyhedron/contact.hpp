@@ -45,11 +45,6 @@ struct ContactLawFunc {
 
   /**
    * @brief Retrieves the position vector of a particle from a cell.
-   *
-   * This function retrieves the position vector of a particle identified
-   * by `pi.p_` from the given cell using field indices `field::rx`, `field::ry`,
-   * and `field::rz`.
-   *
    * @tparam TMPLC Type of the cell.
    * @param cell Reference to the cell containing particle data.
    * @param pi.p_ Index of the particle.
@@ -63,10 +58,6 @@ struct ContactLawFunc {
 
   /**
    * @brief Retrieves the velocity vector of a particle from a cell.
-   *
-   * This function retrieves the velocity vector of a particle identified
-   * by `pi.p_` from the given cell using field indices `field::vx`, `field::vy`,
-   * and `field::vz`.
    *
    * @tparam TMPLC Type of the cell.
    * @param cell Reference to the cell containing particle data.

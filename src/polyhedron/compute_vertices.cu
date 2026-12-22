@@ -73,8 +73,6 @@ class PolyhedraComputeVertices : public OperatorNode {
     const auto cells = grid->cells();
     const size_t n_cells = grid->number_of_cells();
 
-    const ComputeCellParticlesOptions ccpo = traversal_all->get_compute_cell_particles_options();
-
     if (*resize_vertex || *minimize_memory_footprint) {
       vertex_fields.resize(n_cells);
       if (!(*minimize_memory_footprint)) {
@@ -97,14 +95,22 @@ class PolyhedraComputeVertices : public OperatorNode {
           vertex_fields.resize(cell_id, np, max_number_of_vertices);
         }
       }
+      vertex_fields.finalize();  // one allocation for all cells
     }
 
+    using CellsT = std::remove_cv_t<decltype(cells)>;
+    const size_t* cell_idx = traversal_all->data();
+    const size_t n_trav = traversal_all->size();
+    onika::parallel::BlockParallelForOptions opts = {};
+    opts.max_block_size = 128;
     if (is_def_box) {
-      PolyhedraComputeVerticesFunctor<true> func{shps, vertex_fields.data(), domain->xform()};
-      compute_cell_particles(*grid, true, func, compute_field_set, parallel_execution_context(), ccpo);
+      PolyhedraComputeVerticesFunctor<CellsT, true> func{
+          cells, cell_idx, vertex_fields.data(), shapes_collection->packed_vertices(), domain->xform()};
+      onika::parallel::block_parallel_for(n_trav, func, parallel_execution_context(), opts);
     } else {
-      PolyhedraComputeVerticesFunctor<false> func{shps, vertex_fields.data()};
-      compute_cell_particles(*grid, true, func, compute_field_set, parallel_execution_context(), ccpo);
+      PolyhedraComputeVerticesFunctor<CellsT, false> func{cells, cell_idx, vertex_fields.data(),
+                                                          shapes_collection->packed_vertices()};
+      onika::parallel::block_parallel_for(n_trav, func, parallel_execution_context(), opts);
     }
   }
 };

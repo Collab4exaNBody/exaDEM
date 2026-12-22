@@ -17,6 +17,7 @@ specific language governing permissions and limitations
 under the License.
 */
 #include <mpi.h>
+#include <cstring>
 // onika
 #include <onika/scg/operator.h>
 #include <onika/scg/operator_slot.h>
@@ -263,14 +264,15 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
     std::vector<MPI_Request> requests(total_requests, MPI_REQUEST_NULL);
     total_requests = 0;
 
+    std::vector<std::vector<uint64_t> > receive_buffer(nprocs);
     // alocate receive buffers and start async receives and sends
     size_t active_recvs = 0, active_sends = 0;
     for (int p = 0; p < nprocs; p++) {
       comm_scheme.m_partner[p].m_receives.resize(recv_count[p]);
       if (p != rank) {
         if (recv_count[p] > 0) {
-          // receive_buffer[p].resize( recv_count[p] );
-          MPI_Irecv(comm_scheme.m_partner[p].m_receives.data() /*receive_buffer[p].data()*/, recv_count[p],
+          receive_buffer[p].resize(recv_count[p]);
+          MPI_Irecv(receive_buffer[p].data(), recv_count[p],
                     mpi_datatype<uint64_t>(), p, comm_tag, comm, &requests[total_requests++]);
           ++active_recvs;
         }
@@ -298,6 +300,13 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
     std::vector<MPI_Status> request_status_array(total_requests);
     MPI_Waitall(total_requests, requests.data(), request_status_array.data());
     for (auto& sbuf : send_buffer) sbuf.clear();
+    for (int p = 0; p < nprocs; p++) {
+      if (p != rank && recv_count[p] > 0) {
+        static_assert(sizeof(*comm_scheme.m_partner[p].m_receives.data()) == sizeof(uint64_t));
+        std::memcpy(comm_scheme.m_partner[p].m_receives.data(), receive_buffer[p].data(), recv_count[p] * sizeof(uint64_t));
+      }
+      receive_buffer[p].clear();
+    }
     active_sends = 0;
     active_recvs = 0;
     /********************************************************************/

@@ -20,27 +20,23 @@ under the License.
 #pragma once
 
 #include <onika/math/basic_types.h>
+#include <cstdlib>
+#include <vector>
 
 namespace exaDEM {
 template <typename T>
 using vector_t = onika::memory::CudaMMVector<T>;
 
 /**
- * @brief Represents a GPU-resident vector field attached to vertices of particles.
+ * @brief Vertex positions of the particles of one cell.
  *
- * The field stores a 3D vector (Vec3d) for each vertex of each particle,
- * using a Structure of Arrays (SoA) layout for performance on GPU.
+ * SoA layout: the vertex vid of particle pid is at pid + 3 * n_particles_ * vid (x), then + n_particles_ (y) and
+ * + 2 * n_particles_ (z). The storage belongs to CellVertexField (one allocation for all cells).
  */
 struct VertexField {
-  int n_particles_ = 0;       /**< Number of particles */
-  int n_vertices_ = 0;        /**< Number of vertices per particle */
-  vector_t<double> vertices_; /**< Flattened storage of 3D vertex data in SoA layout (x, y, z) */
-
-  void resize(int np /* number of particles */, int nv /* number of vertices */) {
-    n_particles_ = np;
-    n_vertices_ = nv;
-    vertices_.resize(3 * n_particles_ * n_vertices_);
-  }
+  int n_particles_ = 0;      /**< Number of particles */
+  int n_vertices_ = 0;       /**< Number of vertices per particle */
+  double* data_ = nullptr;   /**< Part of CellVertexField::storage_ for this cell */
 
   /**
    * @brief Accesses a vertex value.
@@ -54,9 +50,8 @@ struct VertexField {
   {
     assert(vid < n_vertices_);
     assert(pid < n_particles_);
-    int i = pid + 3 * n_particles_ * vid;
-    const double* __restrict__ data = onika::cuda::vector_data(vertices_);
-    return Vec3d{data[i], data[i + n_particles_], data[i + 2 * n_particles_]};
+    const int i = pid + 3 * n_particles_ * vid;
+    return Vec3d{data_[i], data_[i + n_particles_], data_[i + 2 * n_particles_]};
   }
 
   /**
@@ -68,11 +63,10 @@ struct VertexField {
   ONIKA_HOST_DEVICE_FUNC inline void set(const Vec3d& value, int pid, int vid) {
     assert(vid < n_vertices_);
     assert(pid < n_particles_);
-    int i = pid + 3 * n_particles_ * vid;
-    double* const __restrict__ data = onika::cuda::vector_data(vertices_);
-    data[i] = value.x;
-    data[i + n_particles_] = value.y;
-    data[i + 2 * n_particles_] = value.z;
+    const int i = pid + 3 * n_particles_ * vid;
+    data_[i] = value.x;
+    data_[i + n_particles_] = value.y;
+    data_[i + 2 * n_particles_] = value.z;
   }
 };
 
@@ -97,18 +91,41 @@ struct ParticleVertexView {
 };
 
 /**
- * @brief Container for per-cell vertex data on GPU.
- * Stores a vector of `VertexField` instances, one per cell.
- * Each cell holds vertex fields for multiple particles.
+ * @brief Vertex positions of all cells: one VertexField per cell, all stored in one allocation.
+ * (One allocation per cell, tens of thousands of small allocations, made the GPU kernels that read the vertices of
+ * many cells wait on address translation.)
+ * Usage: resize(n_cells), resize(cell, np, nv) for each cell (can be called in parallel), then finalize().
  */
 struct CellVertexField {
-  vector_t<VertexField> buffers_; /**< Array of vertex field buffers (one per cell) */
+  vector_t<VertexField> buffers_; /**< One VertexField per cell */
+  vector_t<double> storage_;      /**< Vertices of all cells */
 
   VertexField* data() { return buffers_.data(); }
 
   void resize(int size) { buffers_.resize(size); }
 
-  void resize(int cell, int np, int nv) { buffers_[cell].resize(np, nv); }
+  /** @brief Sets the sizes of a cell. Can be called in parallel for different cells. Call finalize() afterwards. */
+  void resize(int cell, int np, int nv) {
+    buffers_[cell].n_particles_ = np;
+    buffers_[cell].n_vertices_ = nv;
+  }
+
+  /** @brief Assigns to each cell its part of storage_ (64-byte aligned); storage_ grows if needed. */
+  void finalize() {
+    const size_t n = buffers_.size();
+    std::vector<size_t> offset(n + 1, 0);
+    for (size_t c = 0; c < n; c++) {
+      const size_t sz = 3 * static_cast<size_t>(buffers_[c].n_particles_) * static_cast<size_t>(buffers_[c].n_vertices_);
+      offset[c + 1] = offset[c] + (sz + 7) / 8 * 8;
+    }
+    if (offset[n] > storage_.size()) {
+      storage_.resize(offset[n] + offset[n] / 8);  // 12.5% margin: fewer reallocations at the next rebuilds
+    }
+    double* base = onika::cuda::vector_data(storage_);
+    for (size_t c = 0; c < n; c++) {
+      buffers_[c].data_ = base + offset[c];
+    }
+  }
 
   ONIKA_HOST_DEVICE_FUNC inline VertexField& operator[](int i) { return buffers_[i]; }
 };

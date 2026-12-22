@@ -656,7 +656,7 @@ class UpdateBrokenInterfacesGPU : public OperatorNode {
       interfaces.data_.resize(n_kept);
       interfaces.break_interface_.resize(n_kept);
       if (n_kept > 0) {
-        ONIKA_CU_CHECK_ERRORS(ONIKA_CU_MEMSET(interfaces.break_interface_.data(), 0, n_kept, st));
+        ONIKA_CU_CHECK_ERRORS(gpu::memset_async(interfaces.break_interface_.data(), 0, n_kept, st));
       }
     }
     queue.wait(kLane);

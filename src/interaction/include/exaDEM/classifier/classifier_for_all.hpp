@@ -21,6 +21,7 @@
 #include <onika/parallel/parallel_execution_context.h>
 #include <onika/parallel/parallel_for.h>
 #include <exaDEM/basic_type.hpp>
+#include <exaDEM/mi300a.h>
 #include <utility>
 
 namespace exaDEM {
@@ -83,11 +84,6 @@ struct AnalysisDataPacker {
 /**
  * @brief Wrapper for applying a kernel function to elements of an array in parallel.
  *
- * This struct provides a mechanism to apply a kernel function to each element of
- * an array in parallel. It stores a pointer to the array (`ptr`),
- * the kernel function (`kernel`), and a tuple of parameters (`params`) to be passed
- * to the kernel function along with each element.
- *
  * @tparam T Type of elements in the array.
  * @tparam K Type of the kernel function.
  * @tparam AnalysisDataPacker Used to pack any kind of data.
@@ -129,7 +125,12 @@ struct WrapperContactLawForAll {
    *
    * @param i Index of the element in the array.
    */
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const { apply(i, std::index_sequence_for<Args...>{}); }
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t i) const {
+    if constexpr (IT == InteractionType::InnerBond) {
+      EXADEM_XCD_REMAP_INDEX(i, data_[attr::id_i].size());  // MI300A: blocks renumbered per XCD
+    }
+    apply(i, std::index_sequence_for<Args...>{});
+  }
 };
 
 /*******************************************/

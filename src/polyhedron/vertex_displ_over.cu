@@ -99,11 +99,13 @@ class VertexDisplacementOver : public OperatorNode {
 
     auto reduce = [&](onika::parallel::ParallelExecutionCallback user_cb) {
       if (defbox) {
-        ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
+        ReduceMaxVertexDisplacementFunctor<true> func = {backup_dem->view(), max_dist2, domain->xform(),
+                                                       shps.packed_vertices()};
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
       } else {
-        ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, shps.view(), domain->xform()};
+        ReduceMaxVertexDisplacementFunctor<false> func = {backup_dem->view(), max_dist2, domain->xform(),
+                                                        shps.packed_vertices()};
         reduce_cell_particles(*grid, false, func, particle_displ_comm->m_particles_over, reduce_field_set,
                               parallel_execution_context(), user_cb, rcpo);
       }

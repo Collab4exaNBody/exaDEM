@@ -111,44 +111,6 @@ static inline void mat3d_atomic_add_block_contribution(Mat3d& dst, const Mat3d& 
   ONIKA_CU_BLOCK_ATOMIC_ADD(dst.m32, src.m32);
   ONIKA_CU_BLOCK_ATOMIC_ADD(dst.m33, src.m33);
 }
-
-#if defined(__HIP_DEVICE_COMPILE__) && defined(__GFX9__)
-/**
- * @brief Segmented sum over the lanes of an AMD wavefront (64 lanes, gfx9) that update the same address.
- */
-
-// Used for innerbonds
-struct WaveSegment {
-  int lane_;
-  int end_;    /**< first lane after the segment of this lane */
-  bool head_;  /**< true for the first lane of the segment */
-
-  __device__ inline explicit WaveSegment(const void* key) {
-    lane_ = __lane_id();
-    const unsigned long long active = __ballot(1);
-    const unsigned long long k = reinterpret_cast<unsigned long long>(key);
-    const unsigned long long kprev = __shfl_up(k, 1);
-    const bool prev_active = lane_ > 0 && ((active >> (lane_ - 1)) & 1ULL);
-    head_ = !prev_active || kprev != k;
-    // segment boundaries: segment heads and inactive lanes
-    const unsigned long long bounds = __ballot(head_) | ~active;
-    const unsigned long long above = bounds & ~((2ULL << lane_) - 1ULL);  // lanes > lane_ (0 for lane 63)
-    end_ = above ? __ffsll(static_cast<long long>(above)) - 1 : 64;
-  }
-
-  __device__ inline double sum(double v) const {
-    for (int d = 1; __ballot(lane_ + d < end_) != 0; d <<= 1) {
-      const double o = __shfl_down(v, d);
-      if (lane_ + d < end_) {
-        v += o;
-      }
-    }
-    return v;
-  }
-
-  __device__ inline Vec3d sum(const Vec3d& v) const { return Vec3d{sum(v.x), sum(v.y), sum(v.z)}; }
-};
-#endif
 }  // namespace exaDEM
 
 /// Atomic add for double and Vec3d values (mirrors ONIKA_CU_ATOMIC_ADD).
