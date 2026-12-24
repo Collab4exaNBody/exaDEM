@@ -18,11 +18,24 @@ under the License.
 */
 #pragma once
 
+// exaNBody
 #include <exanb/core/particle_type_id.h>
 
+// exaDEM
 #include <exaDEM/shape.hpp>
 
 namespace exaDEM {
+/** @brief Vertices of all shapes in one array (read by the GPU kernels instead of one allocation per shape). */
+struct PackedShapeVertices {
+  const Vec3d* __restrict__ vertices_ = nullptr;
+  const int* __restrict__ offsets_ = nullptr;
+
+  ONIKA_HOST_DEVICE_FUNC inline int number_of_vertices(uint32_t type) const {
+    return offsets_[type + 1] - offsets_[type];
+  }
+  ONIKA_HOST_DEVICE_FUNC inline const Vec3d* vertices(uint32_t type) const { return vertices_ + offsets_[type]; }
+};
+
 /**
  * @brief Container for geometric shapes used in particle interactions.
  */
@@ -48,6 +61,31 @@ struct shapes {
 
   /// @return true if OBB tree acceleration is enabled
   inline bool use_obb_tree() const { return use_obb_tree_; }
+
+  onika::memory::CudaMMVector<Vec3d> packed_vertices_;  ///< vertices of all shapes, one after the other
+  onika::memory::CudaMMVector<int> packed_offsets_;     ///< first vertex of each shape (size() + 1 values)
+
+  /** @brief Packed vertices of all shapes, built on first call and rebuilt when the number of shapes changes. */
+  inline PackedShapeVertices packed_vertices() {
+    const size_t n = size();
+    if (packed_offsets_.size() != n + 1) {
+      packed_offsets_.resize(n + 1);
+      int total = 0;
+      for (size_t t = 0; t < n; t++) {
+        packed_offsets_[t] = total;
+        total += data_[t].get_number_of_vertices();
+      }
+      packed_offsets_[n] = total;
+      packed_vertices_.resize(total);
+      for (size_t t = 0; t < n; t++) {
+        const int nv = data_[t].get_number_of_vertices();
+        for (int v = 0; v < nv; v++) {
+          packed_vertices_[packed_offsets_[t] + v] = data_[t].get_vertex(v);
+        }
+      }
+    }
+    return {onika::cuda::vector_data(packed_vertices_), onika::cuda::vector_data(packed_offsets_)};
+  }
 
   /// Builds the OBB tree of the shapes that do not have one yet. Not in an OpenMP parallel region.
   void build_missing_obb_trees(bool verbose = false) {

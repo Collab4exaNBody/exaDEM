@@ -18,14 +18,19 @@ under the License.
 */
 #pragma once
 
+// exaNBody
+#include <exanb/core/grid_fields.h>
+
+// exaDEM
 #include <exaDEM/forcefield/inner_bond_force.hpp>
 #include <exaDEM/forcefield/xform_velocity.hpp>
 #include <exaDEM/interaction/interaction.hpp>
 #include <exaDEM/shape.hpp>
 #include <exaDEM/shape_detection.hpp>
-#include <tuple>
-#include <exanb/core/grid_fields.h>
 #include <exaDEM/atomic.h>
+#include <exaDEM/mi300a.h>
+
+#include <tuple>
 
 namespace exaDEM {
 namespace polyhedron {
@@ -147,19 +152,32 @@ struct inner_bond_law {
     const Vec3d fn = fi - item[attr::friction];
 
     // === update particle informations
-    // ==== Particle i
     auto& momi = celli[field::mom][pi.p_];
-    EXADEM_CU_ATOMIC_ADD(momi, compute_moments(contact_position, ri, fi, Vec3d{}));
-    EXADEM_CU_ATOMIC_ADD(celli[field::fx][pi.p_], fi.x);
-    EXADEM_CU_ATOMIC_ADD(celli[field::fy][pi.p_], fi.y);
-    EXADEM_CU_ATOMIC_ADD(celli[field::fz][pi.p_], fi.z);
+    auto& momj = cellj[field::mom][pj.p_];
+    Vec3d f_i = fi;
+    Vec3d m_i = compute_moments(contact_position, ri, fi, Vec3d{});
+    Vec3d f_j = -fi;
+    Vec3d m_j = compute_moments(contact_position, rj, -fi, Vec3d{});
+    bool head_i = true;
+    bool head_j = true;
+    EXADEM_WAVE_SEGMENT_SUM(&celli[field::fx][pi.p_], f_i, m_i, head_i);  // MI250X/MI300A: sum over the wavefront
+    EXADEM_WAVE_SEGMENT_SUM(&cellj[field::fx][pj.p_], f_j, m_j, head_j);  // MI250X/MI300A: sum over the wavefront
+
+    // ==== Particle i
+    if (head_i) {
+      EXADEM_CU_ATOMIC_ADD(momi, m_i);
+      EXADEM_CU_ATOMIC_ADD(celli[field::fx][pi.p_], f_i.x);
+      EXADEM_CU_ATOMIC_ADD(celli[field::fy][pi.p_], f_i.y);
+      EXADEM_CU_ATOMIC_ADD(celli[field::fz][pi.p_], f_i.z);
+    }
 
     // ==== Particle j
-    auto& momj = cellj[field::mom][pj.p_];
-    EXADEM_CU_ATOMIC_ADD(momj, compute_moments(contact_position, rj, -fi, Vec3d{}));
-    EXADEM_CU_ATOMIC_ADD(cellj[field::fx][pj.p_], -fi.x);
-    EXADEM_CU_ATOMIC_ADD(cellj[field::fy][pj.p_], -fi.y);
-    EXADEM_CU_ATOMIC_ADD(cellj[field::fz][pj.p_], -fi.z);
+    if (head_j) {
+      EXADEM_CU_ATOMIC_ADD(momj, m_j);
+      EXADEM_CU_ATOMIC_ADD(cellj[field::fx][pj.p_], f_j.x);
+      EXADEM_CU_ATOMIC_ADD(cellj[field::fy][pj.p_], f_j.y);
+      EXADEM_CU_ATOMIC_ADD(cellj[field::fz][pj.p_], f_j.z);
+    }
 
     return {dn, contact_position, fn, item[attr::friction]};
   }

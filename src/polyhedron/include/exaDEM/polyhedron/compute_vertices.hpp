@@ -17,61 +17,63 @@ specific language governing permissions and limitations
 under the License.
 */
 #pragma once
-#include <exanb/compute/compute_cell_particles.h>
+
+// onika
+#include <onika/parallel/block_parallel_for.h>
 #include <onika/math/basic_types.h>
 
+// exaDEM
 #include <exaDEM/basic_type.hpp>
+#include <exaDEM/shapes.hpp>
+#include <exaDEM/polyhedron/vertices.hpp>
 
 namespace exaDEM {
-template <bool def_box>
-struct PolyhedraComputeVerticesFunctor;
+/**
+ * @brief Computes the vertex positions of the polyhedra: one GPU block per cell, one thread per vertex.
+ *
+ * @tparam CellsT Type of the grid cells pointer.
+ * @tparam def_box true if the domain has a deformation matrix (xform applied to positions).
+ */
+template <typename CellsT, bool def_box>
+struct PolyhedraComputeVerticesFunctor {
+  CellsT cells;                         ///< grid cells
+  const size_t* __restrict__ cell_idx;  ///< cells to process (traversal)
+  VertexField* __restrict__ pcvf;       ///< vertex storage, one VertexField per cell
+  PackedShapeVertices packed;           ///< vertices of all shapes
+  Mat3d xform = {};                     ///< used if def_box
 
-template <>
-struct PolyhedraComputeVerticesFunctor<true> {
-  onika::cuda::span<shape> shps;
-  VertexField* __restrict__ pcvf;
-  Mat3d xform;
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(const size_t cell_idx, const size_t p, const uint32_t type,
-                                                const double& rx, const double& ry, const double& rz, const double& h,
-                                                const Quaternion& orient) const {
-    ParticleVertexView vertices = {p, pcvf[cell_idx]};
-    const shape* __restrict__ shps_ptr = shps.data();
-    const auto& shp = shps_ptr[type];
-    const int nv = shp.get_number_of_vertices();
-    const Vec3d position = xform * Vec3d{rx, ry, rz};
-    for (int i = 0; i < nv; i++) {
-      Vec3d vertex = shp.get_vertex(i, position, h, orient);
-      vertices.set(vertex, i);
-    }
-  }
-};
+  ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
+    const size_t c = cell_idx[b];
+    const auto& cell = cells[c];
+    const uint32_t np = cell.size();
+    VertexField& vf = pcvf[c];
+    const uint32_t n = np * vf.n_vertices_;
+    const auto* __restrict__ type = cell[field::type];
+    const double* __restrict__ rx = cell[field::rx];
+    const double* __restrict__ ry = cell[field::ry];
+    const double* __restrict__ rz = cell[field::rz];
+    const double* __restrict__ h = cell[field::homothety];
+    const auto* __restrict__ orient = cell[field::orient];
 
-// no xform member: saves registers when the domain is not deformed
-template <>
-struct PolyhedraComputeVerticesFunctor<false> {
-  onika::cuda::span<shape> shps;
-  VertexField* __restrict__ pcvf;
-  ONIKA_HOST_DEVICE_FUNC inline void operator()(const size_t cell_idx, const size_t p, const uint32_t type,
-                                                const double& rx, const double& ry, const double& rz, const double& h,
-                                                const Quaternion& orient) const {
-    ParticleVertexView vertices = {p, pcvf[cell_idx]};
-    const shape* __restrict__ shps_ptr = shps.data();
-    const auto& shp = shps_ptr[type];
-    const int nv = shp.get_number_of_vertices();
-    const Vec3d position = {rx, ry, rz};
-    for (int i = 0; i < nv; i++) {
-      Vec3d vertex = shp.get_vertex(i, position, h, orient);
-      vertices.set(vertex, i);
+    ONIKA_CU_BLOCK_SIMD_FOR(uint32_t, k, 0, n) {
+      const uint32_t p = k % np;
+      const int vid = k / np;
+      const uint32_t t = type[p];
+      if (vid >= packed.number_of_vertices(t)) continue;
+      const Vec3d v = packed.vertices(t)[vid];
+      Vec3d position = {rx[p], ry[p], rz[p]};
+      if constexpr (def_box) position = xform * position;
+      vf.set(position + orient[p] * (h[p] * v), p, vid);
     }
   }
 };
 }  // namespace exaDEM
 
-namespace exanb {
-template <bool def_box>
-struct ComputeCellParticlesTraits<exaDEM::PolyhedraComputeVerticesFunctor<def_box>> {
-  static inline constexpr bool RequiresBlockSynchronousCall = false;
+namespace onika {
+namespace parallel {
+template <typename CellsT, bool def_box>
+struct BlockParallelForFunctorTraits<exaDEM::PolyhedraComputeVerticesFunctor<CellsT, def_box>> {
   static inline constexpr bool CudaCompatible = true;
-  static inline constexpr bool ComputeCellParticlesTraitsUseCellIdx = true;
 };
-}  // namespace exanb
+}  // namespace parallel
+}  // namespace onika

@@ -129,10 +129,13 @@ struct Particle {
 struct Scene {
   shape shp = make_cube();
   std::vector<Particle> particles;
+  std::vector<double> vertex_storage;  // VertexField points into it, as into CellVertexField::storage_
   VertexField vertices;
 
   void build() {
-    vertices.resize(particles.size(), shp.get_number_of_vertices());
+    const int np = int(particles.size()), nv = shp.get_number_of_vertices();
+    vertex_storage.assign(3 * size_t(np) * nv, 0.0);
+    vertices = VertexField{np, nv, vertex_storage.data()};
     for (size_t p = 0; p < particles.size(); p++) {
       for (int v = 0; v < shp.get_number_of_vertices(); v++) {
         vertices.set(shp.get_vertex(v, particles[p].r, particles[p].h, particles[p].q), p, v);
@@ -540,8 +543,8 @@ UNIT_TEST(driver_surface_detects_bottom_vertices) {
   std::vector<uint64_t> ids = {42, 43};
   std::vector<exanb::ParticleTypeInt> types = {0, 0};
   std::vector<double> h = {1.0, 1.0};
-  VertexField vertices;
-  vertices.resize(2, shps[0].get_number_of_vertices());
+  std::vector<double> vertex_storage(3 * 2 * size_t(shps[0].get_number_of_vertices()));
+  VertexField vertices{2, shps[0].get_number_of_vertices(), vertex_storage.data()};
   for (size_t p = 0; p < 2; p++) {
     for (int v = 0; v < shps[0].get_number_of_vertices(); v++) {
       vertices.set(shps[0].get_vertex(v, pos[p], h[p], Quaternion{1, 0, 0, 0}), p, v);

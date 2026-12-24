@@ -76,8 +76,8 @@ template <bool defbox>
 struct ReduceMaxVertexDisplacementFunctor {
   DEMBackupData::View backup_;
   const double threshold_sqr_ = 0.0;
-  onika::cuda::span<shape> shps_;
   Mat3d xform_;
+  PackedShapeVertices packed_;  ///< vertices of all shapes
 
   ONIKA_HOST_DEVICE_FUNC inline void operator()(unsigned long long int& count_over_dist2, IJK cell_loc, size_t cell,
                                                 size_t j, double rx, double ry, double rz, uint32_t type,
@@ -95,10 +95,10 @@ struct ReduceMaxVertexDisplacementFunctor {
     // vertex displacement: center_displ + h * (R_new - R_old) * v, counted once per particle
     const Mat3d drot =
         onika::math::quaternion_to_matrix(orientation) - onika::math::quaternion_to_matrix(old_orientation);
-    const auto& shp = shps_[type];
-    const int nv = shp.get_number_of_vertices();
+    const int nv = packed_.number_of_vertices(type);
+    const Vec3d* __restrict__ vert = packed_.vertices(type);
     for (int v = 0; v < nv; v++) {
-      const Vec3d dr = center_displ + homothety * (drot * shp.get_vertex(v));
+      const Vec3d dr = center_displ + homothety * (drot * vert[v]);
       if (dot(dr, dr) >= threshold_sqr_) {
         ++count_over_dist2;
         break;
