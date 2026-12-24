@@ -78,13 +78,11 @@ jobs:
           -DCMAKE_HIP_ARCHITECTURES=${{env.HIP_ARCH}}
           -DONIKA_HAS_GPU_ATOMIC_MIN_MAX_DOUBLE=ON
 
-    # The experimental plugin is not built with HIP for now.
     - name: Configure CMake
       run: |
         cmake -B ${{github.workspace}}/build-hip \
               -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} \
-              -DexaNBody_DIR=${{steps.deps.outputs.exanb-dir}} \
-              -DEXADEM_BUILD_EXPERIMENTAL=OFF
+              -DexaNBody_DIR=${{steps.deps.outputs.exanb-dir}}
 
     - name: Build
       run: cmake --build ${{github.workspace}}/build-hip --config ${{env.BUILD_TYPE}} -j 4
