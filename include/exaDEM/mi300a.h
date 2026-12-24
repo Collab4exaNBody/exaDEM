@@ -32,8 +32,8 @@ namespace exaDEM {
  */
 struct WaveSegment {
   int lane_;
-  int end_;    /**< first lane after the segment of this lane */
-  bool head_;  /**< true for the first lane of the segment */
+  int end_;   /**< first lane after the segment of this lane */
+  bool head_; /**< true for the first lane of the segment */
 
   __device__ inline explicit WaveSegment(const void* key) {
     lane_ = __lane_id();

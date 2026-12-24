@@ -36,11 +36,11 @@ namespace exaDEM {
  */
 template <typename CellsT, bool def_box>
 struct PolyhedraComputeVerticesFunctor {
-  CellsT cells;                                ///< grid cells
-  const size_t* __restrict__ cell_idx;         ///< cells to process (traversal)
-  VertexField* __restrict__ pcvf;              ///< vertex storage, one VertexField per cell
-  PackedShapeVertices packed;                  ///< vertices of all shapes
-  Mat3d xform = {};                            ///< used if def_box
+  CellsT cells;                         ///< grid cells
+  const size_t* __restrict__ cell_idx;  ///< cells to process (traversal)
+  VertexField* __restrict__ pcvf;       ///< vertex storage, one VertexField per cell
+  PackedShapeVertices packed;           ///< vertices of all shapes
+  Mat3d xform = {};                     ///< used if def_box
 
   ONIKA_HOST_DEVICE_FUNC inline void operator()(uint64_t b) const {
     const size_t c = cell_idx[b];

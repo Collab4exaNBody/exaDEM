@@ -272,8 +272,8 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
       if (p != rank) {
         if (recv_count[p] > 0) {
           receive_buffer[p].resize(recv_count[p]);
-          MPI_Irecv(receive_buffer[p].data(), recv_count[p],
-                    mpi_datatype<uint64_t>(), p, comm_tag, comm, &requests[total_requests++]);
+          MPI_Irecv(receive_buffer[p].data(), recv_count[p], mpi_datatype<uint64_t>(), p, comm_tag, comm,
+                    &requests[total_requests++]);
           ++active_recvs;
         }
         if (send_count[p] > 0) {
@@ -303,7 +303,8 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
     for (int p = 0; p < nprocs; p++) {
       if (p != rank && recv_count[p] > 0) {
         static_assert(sizeof(*comm_scheme.m_partner[p].m_receives.data()) == sizeof(uint64_t));
-        std::memcpy(comm_scheme.m_partner[p].m_receives.data(), receive_buffer[p].data(), recv_count[p] * sizeof(uint64_t));
+        std::memcpy(comm_scheme.m_partner[p].m_receives.data(), receive_buffer[p].data(),
+                    recv_count[p] * sizeof(uint64_t));
       }
       receive_buffer[p].clear();
     }

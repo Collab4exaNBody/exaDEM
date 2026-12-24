@@ -34,9 +34,9 @@ using vector_t = onika::memory::CudaMMVector<T>;
  * + 2 * n_particles_ (z). The storage belongs to CellVertexField (one allocation for all cells).
  */
 struct VertexField {
-  int n_particles_ = 0;      /**< Number of particles */
-  int n_vertices_ = 0;       /**< Number of vertices per particle */
-  double* data_ = nullptr;   /**< Part of CellVertexField::storage_ for this cell */
+  int n_particles_ = 0;    /**< Number of particles */
+  int n_vertices_ = 0;     /**< Number of vertices per particle */
+  double* data_ = nullptr; /**< Part of CellVertexField::storage_ for this cell */
 
   /**
    * @brief Accesses a vertex value.
@@ -115,7 +115,8 @@ struct CellVertexField {
     const size_t n = buffers_.size();
     std::vector<size_t> offset(n + 1, 0);
     for (size_t c = 0; c < n; c++) {
-      const size_t sz = 3 * static_cast<size_t>(buffers_[c].n_particles_) * static_cast<size_t>(buffers_[c].n_vertices_);
+      const size_t sz =
+          3 * static_cast<size_t>(buffers_[c].n_particles_) * static_cast<size_t>(buffers_[c].n_vertices_);
       offset[c + 1] = offset[c] + (sz + 7) / 8 * 8;
     }
     if (offset[n] > storage_.size()) {

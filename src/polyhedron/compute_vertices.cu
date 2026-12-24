@@ -104,8 +104,8 @@ class PolyhedraComputeVertices : public OperatorNode {
     onika::parallel::BlockParallelForOptions opts = {};
     opts.max_block_size = 128;
     if (is_def_box) {
-      PolyhedraComputeVerticesFunctor<CellsT, true> func{
-          cells, cell_idx, vertex_fields.data(), shapes_collection->packed_vertices(), domain->xform()};
+      PolyhedraComputeVerticesFunctor<CellsT, true> func{cells, cell_idx, vertex_fields.data(),
+                                                         shapes_collection->packed_vertices(), domain->xform()};
       onika::parallel::block_parallel_for(n_trav, func, parallel_execution_context(), opts);
     } else {
       PolyhedraComputeVerticesFunctor<CellsT, false> func{cells, cell_idx, vertex_fields.data(),
