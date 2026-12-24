@@ -1,0 +1,104 @@
+grid_flavor: grid_flavor_dem
+
+includes:
+  - config_polyhedra.msp
+  - config_annular.msp
+
+io_tree:
+  - io_config:
+     dir_name: "AnnularShearDir"
+
+# annular shear cell: the sample is compressed and sheared by a rotating top plate.
+# angular periodicity: 60 degree sector around the z axis, from +x.
+# The domain y-min contains the axis; the cells outside the sector stay empty.
+annular_boundary: { center: [0, 0, 0], angle: 60 }
+
+particle_regions:
+  - OUT:
+      quadric:
+        shape: cylz
+        transform:
+          - scale: [ 9.0, 9.0, 1.0 ]
+  - IN:
+      quadric:
+        shape: cylz
+        transform:
+          - scale: [ 3.0, 3.0, 1.0 ]
+  - P60:
+      quadric:
+        shape: planey
+        transform:
+          - zrot: 60 degree
+  - P0:
+      quadric:
+        shape: planey
+  - ZBOX:
+      bounds: [ [ -20 , -20 , 0.5 ] , [ 20 , 20 , 5.5 ] ]
+
+input_data:
+  - init_rcb_grid
+  - read_shape_file:
+     filename: octahedron.shp
+  - lattice:
+     structure: SC
+     types: [ Octahedron ]
+     size: [ 1.0, 1.0, 1.0 ]
+     region: OUT and not IN and ZBOX and P60 and not P0 # inside the sector
+  - set_fields:
+     polyhedra: true
+     type:              [ Octahedron ]
+     group:             [ 0 ]
+     velocity:          [ [0,0,0] ]
+     sigma_velocity:    [ 0.3 ]
+     density:           [ 1.0 ]
+     random_quaternion: [ true ]
+
+setup_drivers:
+  - register_surface:
+     id: 0
+     state: {normal: [0,0,1], offset: 0}
+     params: { motion_type: STATIONARY }
+  - register_stl_mesh:
+     id: 1
+     filename: axis.stl
+     minkowski: 0.01 m
+     binary: true
+     params: { motion_type: STATIONARY }
+  - register_cylinder:
+     id: 2
+     state: {center: [0,0,0], axis: [1,1,0], radius: 10}
+     params: { motion_type: STATIONARY }
+  # annular top plate (full ring, local frame): pushed down with a stress sigma and rotating around the axis.
+  # Only the 60 degree sector is simulated, so the stress is applied on 1/6 of the ring area.
+  - register_stl_mesh:
+     id: 3
+     filename: top_plate.stl
+     minkowski: 0.01 m
+     binary: true
+     state: { center: [0, 0, 6.5], vrot: [0, 0, 0.3], mass: 20, surface: 47.744 }
+     params: { motion_type: LINEAR_COMPRESSIVE_MOTION, motion_vector: [0,0,-1], sigma: 20, damprate: 400 }
+
+compute_force:
+  - gravity_force:
+     gravity: [0,0,-9.81]
+  - contact_polyhedron:
+     config: { kn: 10000, kt: 8000, kr: 0.0, mu: 0.3, damp_rate: 0.9}
+     config_driver: { kn: 10000, kt: 8000, kr: 0.0, mu: 0.5, damp_rate: 0.9}
+
+domain:
+  cell_size: 1 m
+  periodic: [false,false,false]
+  grid_dims: [11, 9, 8]
+  bounds: [[0 , 0 , 0 ], [11 , 9 , 8 ]]
+  expandable: false
+
+global:
+  simulation_dump_frequency: -1
+  simulation_end_iteration: 60000
+  simulation_log_frequency: 1000
+  simulation_paraview_frequency: 2000
+  dt: 0.0001 s
+  rcut_inc: 0.05 m
+
+particle_write_paraview_generic:
+  - write_paraview_polyhedra
