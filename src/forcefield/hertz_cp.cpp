@@ -69,7 +69,8 @@ inline void check_materials(const std::vector<double>& young, const std::vector<
                             const std::string& operator_name) {
   for (size_t i = 0; i < young.size(); i++) {
     if (young[i] <= 0.0 || poisson[i] <= -1.0 || poisson[i] > 0.5) {
-      color_log::error(operator_name, "material " + std::to_string(i) + ": young must be > 0 and poisson in ]-1, 0.5].");
+      color_log::error(operator_name,
+                       "material " + std::to_string(i) + ": young must be > 0 and poisson in ]-1, 0.5].");
     }
   }
 }
