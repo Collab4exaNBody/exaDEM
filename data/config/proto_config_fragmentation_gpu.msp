@@ -39,7 +39,7 @@ evaluate_particle_displ:
 
 global: 
   apply_particle_sticking: false
-  pp_tail_reserve_size: 20000
+  pp_tail_reserve_size: 2000000
   pp_tail_reserve_ratio: 0.0
   sticking_threshold: 2.e-05
 
