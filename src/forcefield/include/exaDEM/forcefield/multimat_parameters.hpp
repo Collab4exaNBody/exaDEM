@@ -289,6 +289,5 @@ struct MultiMatParamsT {
     }
     display_end_table<ContactParamsT>();
   }
-
 };
 }  // namespace exaDEM

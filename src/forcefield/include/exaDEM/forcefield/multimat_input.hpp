@@ -69,7 +69,7 @@ inline exanb::ParticleTypeMap make_driver_map(Drivers& drvs) {
   for (int i = 0; i < int(drvs.get_size()); i++) {
     const auto driver_type = drvs.type(i);
     std::string name = (driver_type == DRIVER_TYPE::RSHAPE) ? drvs.get_typed_driver<RShapeDriver>(i).shp_.name_
-                                                             : print(driver_type) + "_" + std::to_string(i);
+                                                            : print(driver_type) + "_" + std::to_string(i);
     while (driver_map.count(name) > 0) name += "_" + std::to_string(i);
     driver_map[name] = i;
   }
