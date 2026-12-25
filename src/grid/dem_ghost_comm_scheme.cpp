@@ -161,7 +161,7 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
     assert(all_blocks[rank] == my_block);
 
     // send buffers
-    comm_scheme.m_partner.clear();
+    // not cleared: the particle index lists (one managed allocation per cell) are reused
     comm_scheme.m_partner.resize(nprocs);
     std::vector<std::vector<uint64_t> > send_buffer(nprocs);  // send buffer contains an array of encoded pairs (partner
                                                               // cell, number of particles), for each proc ()
@@ -460,7 +460,9 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
           const auto* __restrict__ ry = cells[my_cell_i][field::ry];
           const auto* __restrict__ rz = cells[my_cell_i][field::rz];
 
-          GhostCellSendScheme send_scheme;
+          assert(cur_send_item < comm_scheme.m_sends.size());
+          GhostCellSendScheme& send_scheme = comm_scheme.m_sends[cur_send_item];
+          send_scheme.m_particle_i.clear();  // keeps its capacity
           send_scheme.m_cell_i = my_cell_i;
           send_scheme.m_partner_cell_i = partner_cell_i;
           send_scheme.m_flags = cell_boundary_flags;
@@ -471,7 +473,9 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
             const Vec3d r{rx[p_i], ry[p_i], rz[p_i]};
             if (is_inside(partner_outter_bounds, boundary.apply_r_modifier(r, cell_boundary_flags))) ++n_send;
           }
-          send_scheme.m_particle_i.reserve(n_send);
+          if (send_scheme.m_particle_i.capacity() < n_send) {
+            send_scheme.m_particle_i.reserve(n_send + n_send / 2);  // margin for the next rebuilds
+          }
           for (size_t p_i = 0; p_i < n_particles && send_scheme.m_particle_i.size() < n_send; p_i++) {
             const Vec3d r{rx[p_i], ry[p_i], rz[p_i]};
             const Vec3d ghost_r = boundary.apply_r_modifier(r, cell_boundary_flags);
@@ -480,9 +484,7 @@ struct DEMUpdateGhostsCommSchemeNode : public OperatorNode {
             }
           }
           size_t n_particles_to_send = send_scheme.m_particle_i.size();
-          assert(cur_send_item < comm_scheme.m_sends.size());
           assert(cur_send_item < send_buffer.size());
-          comm_scheme.m_sends[cur_send_item] = std::move(send_scheme);
           send_buffer[cur_send_item] = encode_cell_particle(partner_cell_i, n_particles_to_send);
           // ldbg_stream() << "send_buffer["<<cur_send_item<<"] = "<<partner_cell_i<<","<<n_particles_to_send
           // /*send_buffer[ cur_send_item ]*/ <<std::endl;

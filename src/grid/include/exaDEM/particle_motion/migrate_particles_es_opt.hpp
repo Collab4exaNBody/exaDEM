@@ -283,8 +283,8 @@ Optimizations :
 
     MigrateBlockInfo my_info;
     my_info.m_block = out_block;
-    my_info.m_changed =
-        (in_block != out_block) || (in_gl != out_gl) || *force_lb_change || (max_nbh_dist != g.max_neighbor_distance());
+    // max_nbh_dist alone does not change the grid layout: it varies at every call when the domain is deformed
+    my_info.m_changed = (in_block != out_block) || (in_gl != out_gl) || *force_lb_change;
     my_info.m_has_es_data = local_es_data;
     s.m_blocks.assign(nprocs, MigrateBlockInfo{});
     MPI_Allgather(&my_info, sizeof(MigrateBlockInfo), MPI_BYTE, s.m_blocks.data(), sizeof(MigrateBlockInfo), MPI_BYTE,
@@ -636,6 +636,7 @@ Optimizations :
       }
     } else {
       // partitioning unchanged : only ghost cells are emptied
+      g.set_max_neighbor_distance(max_nbh_dist);  // same number of ghost layers
       const bool keep_storage = *keep_ghost_storage;
       for (size_t c = 0; c < n_cells_in; c++) {
         if (inside_grid_shell(in_dims, 0, in_gl, grid_index_to_ijk(in_dims, c))) {
