@@ -152,17 +152,17 @@ struct ContactLawFunc {
       // === update particle informations
       // ==== Particle i
       auto& mom_i = cell_i[field::mom][pi.p_];
-      EXADEM_CU_ATOMIC_ADD(mom_i, compute_moments(contact_position, ri, f, item[attr::moment]));
-      EXADEM_CU_ATOMIC_ADD(cell_i[field::fx][pi.p_], f.x);
-      EXADEM_CU_ATOMIC_ADD(cell_i[field::fy][pi.p_], f.y);
-      EXADEM_CU_ATOMIC_ADD(cell_i[field::fz][pi.p_], f.z);
+      EXADEM_CU_ATOMIC_ADD_FIELD(mom_i, compute_moments(contact_position, ri, f, item[attr::moment]));
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_i[field::fx][pi.p_], f.x);
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_i[field::fy][pi.p_], f.y);
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_i[field::fz][pi.p_], f.z);
 
       // ==== Particle j
       auto& mom_j = cell_j[field::mom][pj.p_];
-      EXADEM_CU_ATOMIC_ADD(mom_j, compute_moments(contact_position, rj, -f, -item[attr::moment]));
-      EXADEM_CU_ATOMIC_ADD(cell_j[field::fx][pj.p_], -f.x);
-      EXADEM_CU_ATOMIC_ADD(cell_j[field::fy][pj.p_], -f.y);
-      EXADEM_CU_ATOMIC_ADD(cell_j[field::fz][pj.p_], -f.z);
+      EXADEM_CU_ATOMIC_ADD_FIELD(mom_j, compute_moments(contact_position, rj, -f, -item[attr::moment]));
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_j[field::fx][pj.p_], -f.x);
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_j[field::fy][pj.p_], -f.y);
+      EXADEM_CU_ATOMIC_ADD_FIELD(cell_j[field::fz][pj.p_], -f.z);
     } else {
       item.reset();
       dn = 0;

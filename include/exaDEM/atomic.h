@@ -40,6 +40,28 @@ inline void atomic_add(Vec3d& val, const Vec3d& add) {
 }
 
 /**
+ * @brief atomic_add for the particle fields of the grid. On MI250X (gfx90a) it is the FP64 atomic add instruction of
+ * the GPU, where atomic_add is compiled into a compare-and-swap loop. Same as atomic_add on other targets.
+ * @warning On MI250X, val must be in coarse-grained memory, set by the operator amd_gpu_tuning for the fields of the
+ * grid. On fine-grained memory the hardware ignores the add, without error.
+ */
+ONIKA_HOST_DEVICE_FUNC
+inline void atomic_add_field(double& val, double add) {
+#if defined(__HIP_DEVICE_COMPILE__) && defined(__gfx90a__)
+  __builtin_amdgcn_global_atomic_fadd_f64((__attribute__((address_space(1))) double*)(&val), add);
+#else
+  atomic_add(val, add);
+#endif
+}
+
+ONIKA_HOST_DEVICE_FUNC
+inline void atomic_add_field(Vec3d& val, const Vec3d& add) {
+  atomic_add_field(val.x, add.x);
+  atomic_add_field(val.y, add.y);
+  atomic_add_field(val.z, add.z);
+}
+
+/**
  * @brief atomic_add where, on CUDA, the lanes of a warp adding to the same address first sum their values,
  * then a single lane does the atomic add. Use it when many threads add to few addresses (e.g. drivers).
  */
@@ -115,5 +137,7 @@ static inline void mat3d_atomic_add_block_contribution(Mat3d& dst, const Mat3d& 
 
 /// Atomic add for double and Vec3d values (mirrors ONIKA_CU_ATOMIC_ADD).
 #define EXADEM_CU_ATOMIC_ADD(x, a) ::exaDEM::atomic_add((x), (a))
+/// Atomic add to a particle field (double or Vec3d), hardware instruction on MI250X (see atomic_add_field).
+#define EXADEM_CU_ATOMIC_ADD_FIELD(x, a) ::exaDEM::atomic_add_field((x), (a))
 /// Atomic add of a Vec3d aggregated over the warp lanes targeting the same address (see atomic_add_aggregated).
 #define EXADEM_CU_ADD_AGGREGATED(x, a) ::exaDEM::atomic_add_aggregated((x), (a))
